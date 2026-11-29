@@ -4,11 +4,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from pathlib import Path
+import subprocess
+import sys
 
 import cv2
 import numpy as np
 
 from svgder.curves import rgb_to_hex
+
+_NATIVE_BIN = (
+    Path(__file__).resolve().parents[2]
+    / "native"
+    / "blobs-rs"
+    / "target"
+    / "release"
+    / ("blobs-rs.exe" if sys.platform == "win32" else "blobs-rs")
+)
 
 
 @dataclass
@@ -18,6 +30,7 @@ class BlobOptions:
     candidates_per_step: int = 32
     soft_gaussian: bool = True
     seed: int = 42
+    use_native: bool = True
 
 
 def _make_gaussian_patch(
@@ -98,18 +111,63 @@ def _eval_blob(
     return gain, color, (x0, y0, x1, y1), mask
 
 
-def vectorize_blobs(
-    image_bgr: np.ndarray,
-    options: BlobOptions | None = None,
-) -> tuple[str, dict]:
-    """Chunk an image into optimal 2D Gaussian / ellipse splats."""
-    opts = options or BlobOptions()
-    orig_h, orig_w = image_bgr.shape[:2]
-    scale = min(1.0, opts.work_size / float(max(orig_w, orig_h)))
-    ww = max(32, int(round(orig_w * scale)))
-    wh = max(32, int(round(orig_h * scale)))
+def _solve_blobs_rust(
+    small_rgb_u8: np.ndarray,
+    ww: int,
+    wh: int,
+    opts: BlobOptions,
+) -> tuple[str, float, list[tuple[float, float, float, float, float, float, float, str]]]:
+    """Run the compiled Rust sidecar solver for Gaussian/ellipse splatting."""
+    args = [
+        str(_NATIVE_BIN),
+        str(ww),
+        str(wh),
+        str(max(0, opts.n_blobs)),
+        str(max(1, opts.candidates_per_step)),
+        "1" if opts.soft_gaussian else "0",
+        str(opts.seed),
+    ]
+    proc = subprocess.run(
+        args,
+        input=np.ascontiguousarray(small_rgb_u8, dtype=np.uint8).tobytes(),
+        capture_output=True,
+        check=True,
+    )
+    out_lines = proc.stdout.decode("utf-8").splitlines()
+    if not out_lines or not out_lines[0].startswith("META "):
+        raise RuntimeError("Unexpected output from blobs-rs")
 
-    small_bgr = cv2.resize(image_bgr, (ww, wh), interpolation=cv2.INTER_AREA)
+    meta_parts = out_lines[0].split()
+    bg_hex = rgb_to_hex((int(meta_parts[1]), int(meta_parts[2]), int(meta_parts[3])))
+    rmse = float(meta_parts[4])
+
+    records: list[tuple[float, float, float, float, float, float, float, str]] = []
+    for line in out_lines[1:]:
+        if not line:
+            continue
+        p = line.split()
+        records.append(
+            (
+                float(p[0]),
+                float(p[1]),
+                float(p[2]),
+                float(p[3]),
+                float(p[4]),
+                float(p[5]),
+                float(p[6]),
+                rgb_to_hex((int(p[7]), int(p[8]), int(p[9]))),
+            )
+        )
+    return bg_hex, rmse, records
+
+
+def _solve_blobs_numpy(
+    small_bgr: np.ndarray,
+    ww: int,
+    wh: int,
+    opts: BlobOptions,
+) -> tuple[str, float, list[tuple[float, float, float, float, float, float, float, str]]]:
+    """Pure-NumPy greedy blob optimization fallback."""
     target = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
 
     # Local edge orientation for anisotropic edge-aligned splat proposals
@@ -126,11 +184,7 @@ def vectorize_blobs(
     canvas = np.broadcast_to(bg_rgb[None, None, :], target.shape).copy()
 
     rng = np.random.default_rng(opts.seed)
-    inv_scale_x = orig_w / float(ww)
-    inv_scale_y = orig_h / float(wh)
-
-    defs: list[str] = []
-    blobs_svg: list[str] = []
+    records: list[tuple[float, float, float, float, float, float, float, str]] = []
 
     for i in range(opts.n_blobs):
         err_map = np.sum((target - canvas) ** 2, axis=2)
@@ -225,13 +279,58 @@ def vectorize_blobs(
         w_patch = (best_params[5] * best_mask)[:, :, None]
         canvas[y0:y1, x0:x1] = (1.0 - w_patch) * canvas[y0:y1, x0:x1] + w_patch * best_color[None, None, :]
 
-        ocx = best_params[0] * inv_scale_x
-        ocy = best_params[1] * inv_scale_y
-        orx = best_params[2] * inv_scale_x
-        ory = best_params[3] * inv_scale_y
-        deg = math.degrees(best_params[4])
-        alpha_val = best_params[5]
-        hex_c = rgb_to_hex(best_color.astype(int))
+        records.append(
+            (
+                best_params[0],
+                best_params[1],
+                best_params[2],
+                best_params[3],
+                best_params[4],
+                best_params[5],
+                sharpness,
+                rgb_to_hex(best_color.astype(int)),
+            )
+        )
+
+    rmse = float(np.sqrt(np.mean((target - canvas) ** 2)))
+    return bg_hex, rmse, records
+
+
+def vectorize_blobs(
+    image_bgr: np.ndarray,
+    options: BlobOptions | None = None,
+) -> tuple[str, dict]:
+    """Chunk an image into optimal 2D Gaussian / ellipse splats."""
+    opts = options or BlobOptions()
+    orig_h, orig_w = image_bgr.shape[:2]
+    scale = min(1.0, opts.work_size / float(max(orig_w, orig_h)))
+    ww = max(32, int(round(orig_w * scale)))
+    wh = max(32, int(round(orig_h * scale)))
+
+    small_bgr = cv2.resize(image_bgr, (ww, wh), interpolation=cv2.INTER_AREA)
+    small_rgb = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB)
+
+    backend = "numpy"
+    if opts.use_native and _NATIVE_BIN.exists():
+        try:
+            bg_hex, rmse, records = _solve_blobs_rust(small_rgb, ww, wh, opts)
+            backend = "rust"
+        except (OSError, subprocess.SubprocessError, RuntimeError):
+            bg_hex, rmse, records = _solve_blobs_numpy(small_bgr, ww, wh, opts)
+    else:
+        bg_hex, rmse, records = _solve_blobs_numpy(small_bgr, ww, wh, opts)
+
+    inv_scale_x = orig_w / float(ww)
+    inv_scale_y = orig_h / float(wh)
+
+    defs: list[str] = []
+    blobs_svg: list[str] = []
+    for i, (cx, cy, rx, ry, angle, alpha_val, sharpness, hex_c) in enumerate(records):
+        ocx = cx * inv_scale_x
+        ocy = cy * inv_scale_y
+        orx = rx * inv_scale_x
+        ory = ry * inv_scale_y
+        deg = math.degrees(angle)
 
         if opts.soft_gaussian:
             gid = f"g{i}"
@@ -255,7 +354,6 @@ def vectorize_blobs(
                 f'transform="rotate({deg:.1f} {ocx:.1f} {ocy:.1f})" fill="{hex_c}" fill-opacity="{alpha_val:.3f}"/>'
             )
 
-    rmse = float(np.sqrt(np.mean((target - canvas) ** 2)))
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {orig_w} {orig_h}" width="{orig_w}" height="{orig_h}">',
         f"  <!-- Generated by SVGder (Gaussian Blobs engine: {len(blobs_svg)} splats, RMSE={rmse:.2f}) -->",
@@ -270,6 +368,7 @@ def vectorize_blobs(
 
     stats = {
         "engine": "blobs",
+        "backend": backend,
         "width": orig_w,
         "height": orig_h,
         "blobs": len(blobs_svg),
