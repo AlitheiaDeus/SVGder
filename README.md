@@ -1,6 +1,6 @@
 # SVGder
 
-> **Raster-to-SVG Lab** — three distinct vectorization engines in one CLI & interactive Studio: a **Mythical Gremlin** Bezier tracer, a **Canny** multi-channel edge vectorizer, and a **Gaussian Blob** splatting optimizer.
+> **Raster-to-SVG Lab** — six distinct vectorization engines in one CLI & interactive Studio: **Gremlin** (Bezier tracer), **Canny** (multi-channel edge strokes), **Gaussian Blobs** (splat optimizer), **Low-Poly** (Delaunay mesh), **Floodfill** (edge-barrier regions), and **String Art** (3× virtual pin-ring chords).
 
 ---
 
@@ -8,10 +8,10 @@
 
 Converted from the `1024×1024` raster [Ramapillar.jpeg](Ramapillar.jpeg):
 
-| Original Raster | **Gremlin** (Flagship) | **Canny** (`colored`) | **Gaussian Blobs** (Soft) |
-| :---: | :---: | :---: | :---: |
-| <img src="Ramapillar.jpeg" width="210" alt="Ramapillar Original"/> | <img src="Ramapillar_gremlin.svg" width="210" alt="Ramapillar Gremlin SVG"/> | <img src="Ramapillar_canny.svg" width="210" alt="Ramapillar Canny SVG"/> | <img src="Ramapillar_blobs.svg" width="210" alt="Ramapillar Blobs SVG"/> |
-| `1024×1024` JPEG (`169.5 KB`) | **18 colors · 298 paths** (`160.8 KB`) | **119 Bezier strokes** (`69.7 KB`) | **218 Gaussian splats** (`85.7 KB`) |
+| Original Raster | **Gremlin** (Flagship) | **Canny** (`colored`) | **Gaussian Blobs** (Soft) | **String Art** (`3.0×` Ring) |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="Ramapillar.jpeg" width="180" alt="Ramapillar Original"/> | <img src="Ramapillar_gremlin.svg" width="180" alt="Ramapillar Gremlin SVG"/> | <img src="Ramapillar_canny.svg" width="180" alt="Ramapillar Canny SVG"/> | <img src="Ramapillar_blobs.svg" width="180" alt="Ramapillar Blobs SVG"/> | <img src="Ramapillar_stringart.svg" width="180" alt="Ramapillar String Art SVG"/> |
+| `1024×1024` JPEG (`169.5 KB`) | **18 colors · 298 paths** (`160.8 KB`) | **119 Bezier strokes** (`69.7 KB`) | **218 Gaussian splats** (`85.7 KB`) | **1,200 color chords** (`84.6 KB`) |
 
 ---
 
@@ -35,6 +35,19 @@ Painterly 2D Gaussian / ellipse splatting:
 - Samples error-weighted regions, computes the **closed-form MSE-optimal RGB color** for each candidate splat, and refines `(cx, cy, rx, ry, angle, alpha)` via coordinate hill-climbing.
 - Uses soft `<radialGradient>` falloff by default, or pass `--hard-blobs` for crisp geometric ellipses.
 
+### 4. Low-Poly (`--mode lowpoly`)
+Feature-guided Delaunay triangulation:
+- Places vertices denser along high-gradient edges and samples triangle centroids for clean geometric mosaics (`--poly-points`, `--wireframe`).
+
+### 5. Floodfill (`--mode floodfill`)
+Edge-barrier flood-search segmentation:
+- Grows color-coherent regions constrained by gradient edge barriers, separating thin dark outlines from filled regions before fitting cubic Beziers.
+
+### 6. String Art (`--mode stringart`)
+Computational Radon-style chord weaving:
+- Places pins on a **3× diameter virtual ring** (`--string-ring-scale 3.0`) and clips chords to the inner `rect` or `circle` frame, eliminating rim clustering/haloing.
+- Supports closed-form **Full Color** (`--string-color color`), **CMYK Threads** (`cmyk`), and **Mono Black** (`mono`).
+
 ---
 
 ## Quickstart
@@ -47,13 +60,23 @@ pip install -e .
 
 *(Requires Python 3.11+ with `numpy`, `opencv-python`, `pillow`, `fastapi`, `uvicorn`, `python-multipart`.)*
 
+### Optional Native Rust Sidecars
+
+SVGder works out of the box with pure Python/NumPy, and automatically accelerates `stringart`, `blobs`, and cubic Bezier curve fitting (`gremlin`, `floodfill`, `canny`) when the zero-dependency Rust sidecars are built:
+
+```bash
+cargo build --release --manifest-path native/stringart-rs/Cargo.toml
+cargo build --release --manifest-path native/blobs-rs/Cargo.toml
+cargo build --release --manifest-path native/curves-rs/Cargo.toml
+```
+
 ### CLI Usage
 
 ```bash
 # Flagship Gremlin conversion
 python -m svgder Ramapillar.jpeg -o Ramapillar.svg --mode gremlin
 
-# Generate all three engines at once
+# Generate all six engines at once
 python -m svgder Ramapillar.jpeg --mode all
 
 # Canny lineart variants
@@ -61,11 +84,14 @@ python -m svgder Ramapillar.jpeg -o Ramapillar_neon.svg --mode canny --canny-sty
 
 # Geometric (hard) ellipse splats instead of soft Gaussian blur
 python -m svgder Ramapillar.jpeg -o Ramapillar_geo.svg --mode blobs --blobs 320 --hard-blobs
+
+# 3x virtual-ring String Art (color or CMYK circular crop)
+python -m svgder Ramapillar.jpeg -o Ramapillar_stringart.svg --mode stringart --string-lines 1200 --string-color color
 ```
 
 ### Interactive SVGder Studio
 
-Launch the local web UI with drag-and-drop upload, live parameter sliders, zoom, and a split-screen **Raster vs. SVG** comparison slider:
+Launch the local web UI with drag-and-drop upload, **clipboard paste (`Ctrl+V`)**, aspect-ratio-aware canvas sizing, live previews, **Auto-Tune**, **Benchmark All** across all 6 engines, **Mode Tradeoffs** table & **Radar** chart, and split-screen **Raster vs. SVG** comparison:
 
 ```bash
 python -m svgder --serve --port 8765
