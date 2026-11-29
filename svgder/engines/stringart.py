@@ -4,12 +4,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from pathlib import Path
+import subprocess
+import sys
 from typing import Literal
 
 import cv2
 import numpy as np
 
 from svgder.curves import rgb_to_hex
+
+_NATIVE_BIN = (
+    Path(__file__).resolve().parents[2]
+    / "native"
+    / "stringart-rs"
+    / "target"
+    / "release"
+    / ("stringart-rs.exe" if sys.platform == "win32" else "stringart-rs")
+)
 
 _CMYK_PALETTE = np.array(
     [
@@ -34,6 +46,7 @@ class StringArtOptions:
     work_size: int = 240
     candidates_per_step: int = 1024
     seed: int = 42
+    use_native: bool = True
 
 
 def _build_chord_pool(
@@ -141,20 +154,66 @@ def _build_chord_pool(
     return cx1, cy1, cx2, cy2, lengths, chord_idx
 
 
-def vectorize_stringart(
-    image_bgr: np.ndarray,
-    options: StringArtOptions | None = None,
-) -> tuple[str, dict]:
-    """Reconstruct an image using straight chords stretched across a scaled virtual pin circle."""
-    opts = options or StringArtOptions()
-    orig_h, orig_w = image_bgr.shape[:2]
-    scale = min(1.0, opts.work_size / float(max(orig_w, orig_h)))
-    ww = max(32, int(round(orig_w * scale)))
-    wh = max(32, int(round(orig_h * scale)))
+def _solve_rust(
+    small_rgb_u8: np.ndarray,
+    ww: int,
+    wh: int,
+    opts: StringArtOptions,
+    alpha: float,
+) -> tuple[str, float, list[tuple[float, float, float, float, str]]]:
+    """Run the compiled Rust sidecar solver and parse its chosen chords."""
+    args = [
+        str(_NATIVE_BIN),
+        str(ww),
+        str(wh),
+        str(max(0, opts.lines)),
+        str(max(12, opts.pins)),
+        str(opts.ring_scale),
+        opts.color_mode,
+        opts.crop,
+        f"{alpha:.6f}",
+        str(max(0, opts.candidates_per_step)),
+        str(opts.seed),
+    ]
+    proc = subprocess.run(
+        args,
+        input=np.ascontiguousarray(small_rgb_u8, dtype=np.uint8).tobytes(),
+        capture_output=True,
+        check=True,
+    )
+    out_lines = proc.stdout.decode("utf-8").splitlines()
+    if not out_lines or not out_lines[0].startswith("META "):
+        raise RuntimeError("Unexpected output from stringart-rs")
 
-    small_bgr = cv2.resize(image_bgr, (ww, wh), interpolation=cv2.INTER_AREA)
-    target = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
+    meta_parts = out_lines[0].split()
+    bg_hex = rgb_to_hex((int(meta_parts[1]), int(meta_parts[2]), int(meta_parts[3])))
+    rmse = float(meta_parts[4])
 
+    chosen_lines: list[tuple[float, float, float, float, str]] = []
+    for line in out_lines[1:]:
+        if not line:
+            continue
+        p = line.split()
+        chosen_lines.append(
+            (
+                float(p[0]),
+                float(p[1]),
+                float(p[2]),
+                float(p[3]),
+                rgb_to_hex((int(p[4]), int(p[5]), int(p[6]))),
+            )
+        )
+    return bg_hex, rmse, chosen_lines
+
+
+def _solve_numpy(
+    target: np.ndarray,
+    ww: int,
+    wh: int,
+    opts: StringArtOptions,
+    alpha: float,
+) -> tuple[str, float, list[tuple[float, float, float, float, str]]]:
+    """Pure-NumPy greedy solver fallback."""
     if opts.color_mode == "color":
         border = np.concatenate(
             [target[0, :, :], target[-1, :, :], target[:, 0, :], target[:, -1, :]],
@@ -184,15 +243,14 @@ def vectorize_stringart(
     )
 
     m = len(chord_len)
-    alpha = float(np.clip(opts.line_opacity, 0.02, 1.0))
     alpha2 = alpha * alpha
-    batch = min(max(16, opts.candidates_per_step), m)
+    batch = m if opts.candidates_per_step <= 0 else min(max(16, opts.candidates_per_step), m)
     replace_sample = batch >= m
 
     chosen_lines: list[tuple[float, float, float, float, str]] = []
     if m > 0:
         for _ in range(max(0, opts.lines)):
-            cand = rng.choice(m, size=batch, replace=replace_sample)
+            cand = np.arange(m) if batch >= m else rng.choice(m, size=batch, replace=replace_sample)
             idx = chord_idx[cand]
             T = target_flat[idx]
             A = canvas_flat[idx]
@@ -243,10 +301,38 @@ def vectorize_stringart(
             hex_c = rgb_to_hex(np.rint(best_color).astype(int))
             chosen_lines.append((x1, y1, x2, y2, hex_c))
 
+    rmse = float(np.sqrt(np.mean((target - canvas) ** 2)))
+    return bg_hex, rmse, chosen_lines
+
+
+def vectorize_stringart(
+    image_bgr: np.ndarray,
+    options: StringArtOptions | None = None,
+) -> tuple[str, dict]:
+    """Reconstruct an image using straight chords stretched across a scaled virtual pin circle."""
+    opts = options or StringArtOptions()
+    orig_h, orig_w = image_bgr.shape[:2]
+    scale = min(1.0, opts.work_size / float(max(orig_w, orig_h)))
+    ww = max(32, int(round(orig_w * scale)))
+    wh = max(32, int(round(orig_h * scale)))
+
+    small_bgr = cv2.resize(image_bgr, (ww, wh), interpolation=cv2.INTER_AREA)
+    small_rgb = cv2.cvtColor(small_bgr, cv2.COLOR_BGR2RGB)
+    alpha = float(np.clip(opts.line_opacity, 0.02, 1.0))
+
+    backend = "numpy"
+    if opts.use_native and _NATIVE_BIN.exists():
+        try:
+            bg_hex, rmse, chosen_lines = _solve_rust(small_rgb, ww, wh, opts, alpha)
+            backend = "rust"
+        except (OSError, subprocess.SubprocessError, RuntimeError):
+            bg_hex, rmse, chosen_lines = _solve_numpy(small_rgb.astype(np.float32), ww, wh, opts, alpha)
+    else:
+        bg_hex, rmse, chosen_lines = _solve_numpy(small_rgb.astype(np.float32), ww, wh, opts, alpha)
+
     inv_sx = orig_w / float(max(1, ww - 1))
     inv_sy = orig_h / float(max(1, wh - 1))
     effective_stroke_width = opts.stroke_width * (max(orig_w, orig_h) / float(max(ww, wh)))
-    rmse = float(np.sqrt(np.mean((target - canvas) ** 2)))
 
     if opts.crop == "circle":
         r_out = min(orig_w, orig_h) * 0.5
@@ -280,6 +366,7 @@ def vectorize_stringart(
 
     stats = {
         "engine": "stringart",
+        "backend": backend,
         "width": orig_w,
         "height": orig_h,
         "lines": len(chosen_lines),
