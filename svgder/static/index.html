@@ -743,6 +743,25 @@
       setFile(imageFile);
     });
 
+    function fitCanvasToImage() {
+      const img = $("rasterPreview");
+      const wrap = $("canvasWrap");
+      const nw = img.naturalWidth;
+      const nh = img.naturalHeight;
+      if (!nw || !nh) return;
+      const maxW = Math.max(240, Math.min(window.innerWidth - 380, 900));
+      const maxH = Math.max(240, Math.min(window.innerHeight - 160, 760));
+      const scale = Math.min(maxW / nw, maxH / nh);
+      wrap.style.width = `${Math.round(nw * scale)}px`;
+      wrap.style.height = `${Math.round(nh * scale)}px`;
+    }
+
+    $("rasterPreview").addEventListener("load", fitCanvasToImage);
+    window.addEventListener("resize", fitCanvasToImage);
+    if ($("rasterPreview").complete && $("rasterPreview").naturalWidth) {
+      fitCanvasToImage();
+    }
+
     function setFile(file) {
       currentFile = file;
       svgCache.clear();
