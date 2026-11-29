@@ -328,6 +328,14 @@
       <button class="btn" id="convertBtn" style="flex:2;">Vectorize Image</button>
       <button class="btn secondary" id="autoTuneBtn" style="flex:1;" title="Sweep parameters on fast preview to find best balance">Auto-Tune</button>
     </div>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <select id="benchPreset" style="flex:1; margin-top:0; font-size:0.78rem;" title="Parameter preset for Benchmark All">
+        <option value="autotune" selected>Auto-Tuned</option>
+        <option value="max">Max Quality</option>
+        <option value="current">Current Params</option>
+      </select>
+      <button class="btn secondary" id="benchmarkBtn" style="flex:1.4; font-size:0.8rem; padding:8px;" title="Run all 6 engines sequentially and populate Mode Tradeoffs & Radar">Benchmark All</button>
+    </div>
     <button class="btn secondary" id="downloadBtn" disabled>Download .SVG</button>
     <div style="display:flex; gap:8px;">
       <button class="btn secondary" id="copyViewBtn" disabled style="flex:1; font-size:0.8rem; padding:8px;">Copy View PNG</button>
@@ -656,17 +664,22 @@
       }
     }
 
+    function selectModeTab(mode) {
+      currentMode = mode;
+      document.querySelectorAll("#modeTabs .tab").forEach((b) => {
+        b.classList.toggle("active", b.dataset.mode === mode);
+      });
+      $("gremlinControls").classList.toggle("hidden", currentMode !== "gremlin");
+      $("cannyControls").classList.toggle("hidden", currentMode !== "canny");
+      $("blobsControls").classList.toggle("hidden", currentMode !== "blobs");
+      $("lowpolyControls").classList.toggle("hidden", currentMode !== "lowpoly");
+      $("floodSearchControls").classList.toggle("hidden", currentMode !== "floodfill");
+      $("stringArtControls").classList.toggle("hidden", currentMode !== "stringart");
+    }
+
     document.querySelectorAll("#modeTabs .tab").forEach((btn) => {
       btn.addEventListener("click", () => {
-        document.querySelectorAll("#modeTabs .tab").forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        currentMode = btn.dataset.mode;
-        $("gremlinControls").classList.toggle("hidden", currentMode !== "gremlin");
-        $("cannyControls").classList.toggle("hidden", currentMode !== "canny");
-        $("blobsControls").classList.toggle("hidden", currentMode !== "blobs");
-        $("lowpolyControls").classList.toggle("hidden", currentMode !== "lowpoly");
-        $("floodSearchControls").classList.toggle("hidden", currentMode !== "floodfill");
-        $("stringArtControls").classList.toggle("hidden", currentMode !== "stringart");
+        selectModeTab(btn.dataset.mode);
         runVectorize();
       });
     });
@@ -929,6 +942,46 @@
 
     $("convertBtn").addEventListener("click", () => runVectorize(true));
 
+    function applyAutotuneParams(p) {
+      if (!p) return;
+      if (p.colors !== undefined) {
+        $("colors").value = p.colors;
+        $("colorsVal").textContent = p.colors;
+      }
+      if (p.flood_color_tol !== undefined) {
+        $("floodColorTol").value = p.flood_color_tol;
+        $("floodTolVal").textContent = p.flood_color_tol;
+      }
+      if (p.flood_edge_sens !== undefined) {
+        $("floodEdgeSens").value = p.flood_edge_sens;
+        $("floodEdgeVal").textContent = p.flood_edge_sens;
+      }
+      if (p.flood_min_area !== undefined) {
+        $("floodMinArea").value = p.flood_min_area;
+        $("floodAreaVal").textContent = p.flood_min_area;
+      }
+      if (p.sigma !== undefined) {
+        $("sigma").value = p.sigma;
+        $("sigmaVal").textContent = p.sigma;
+      }
+      if (p.poly_points !== undefined) {
+        $("polyPoints").value = p.poly_points;
+        $("polyVal").textContent = p.poly_points;
+      }
+      if (p.n_blobs !== undefined) {
+        $("nBlobs").value = p.n_blobs;
+        $("blobsVal").textContent = p.n_blobs;
+      }
+      if (p.string_lines !== undefined) {
+        $("stringLines").value = p.string_lines;
+        $("stringLinesVal").textContent = p.string_lines;
+      }
+      if (p.string_ring_scale !== undefined) {
+        $("stringRingScale").value = p.string_ring_scale;
+        $("stringRingVal").textContent = parseFloat(p.string_ring_scale).toFixed(1);
+      }
+    }
+
     $("autoTuneBtn").addEventListener("click", async () => {
       const btn = $("autoTuneBtn");
       const prev = btn.textContent;
@@ -938,49 +991,58 @@
         const res = await fetch("/api/autotune", { method: "POST", body: buildFormData() });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "Auto-Tune failed");
-        const p = data.params || {};
-        if (p.colors !== undefined) {
-          $("colors").value = p.colors;
-          $("colorsVal").textContent = p.colors;
-        }
-        if (p.flood_color_tol !== undefined) {
-          $("floodColorTol").value = p.flood_color_tol;
-          $("floodTolVal").textContent = p.flood_color_tol;
-        }
-        if (p.flood_edge_sens !== undefined) {
-          $("floodEdgeSens").value = p.flood_edge_sens;
-          $("floodEdgeVal").textContent = p.flood_edge_sens;
-        }
-        if (p.flood_min_area !== undefined) {
-          $("floodMinArea").value = p.flood_min_area;
-          $("floodAreaVal").textContent = p.flood_min_area;
-        }
-        if (p.sigma !== undefined) {
-          $("sigma").value = p.sigma;
-          $("sigmaVal").textContent = p.sigma;
-        }
-        if (p.poly_points !== undefined) {
-          $("polyPoints").value = p.poly_points;
-          $("polyVal").textContent = p.poly_points;
-        }
-        if (p.n_blobs !== undefined) {
-          $("nBlobs").value = p.n_blobs;
-          $("blobsVal").textContent = p.n_blobs;
-        }
-        if (p.string_lines !== undefined) {
-          $("stringLines").value = p.string_lines;
-          $("stringLinesVal").textContent = p.string_lines;
-        }
-        if (p.string_ring_scale !== undefined) {
-          $("stringRingScale").value = p.string_ring_scale;
-          $("stringRingVal").textContent = parseFloat(p.string_ring_scale).toFixed(1);
-        }
+        applyAutotuneParams(data.params || {});
         await runVectorize(true);
       } catch (err) {
         alert(err.message);
       } finally {
         btn.disabled = false;
         btn.textContent = prev;
+      }
+    });
+
+    const MAX_QUALITY_PRESETS = {
+      gremlin: { colors: 36 },
+      canny: { sigma: 0.27 },
+      blobs: { n_blobs: 400 },
+      lowpoly: { poly_points: 2000 },
+      floodfill: { flood_color_tol: 10, flood_edge_sens: 22 },
+      stringart: { string_lines: 2400 },
+    };
+
+    $("benchmarkBtn").addEventListener("click", async () => {
+      const benchBtn = $("benchmarkBtn");
+      const convBtn = $("convertBtn");
+      const tuneBtn = $("autoTuneBtn");
+      const prevText = benchBtn.textContent;
+      const preset = $("benchPreset").value;
+      const modes = ["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart"];
+
+      benchBtn.disabled = true;
+      convBtn.disabled = true;
+      tuneBtn.disabled = true;
+      try {
+        for (let i = 0; i < modes.length; i++) {
+          const m = modes[i];
+          benchBtn.textContent = `Benchmark ${i + 1}/${modes.length} (${m})...`;
+          selectModeTab(m);
+          if (preset === "autotune") {
+            const res = await fetch("/api/autotune", { method: "POST", body: buildFormData() });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || `Auto-Tune failed for ${m}`);
+            applyAutotuneParams(data.params || {});
+          } else if (preset === "max") {
+            applyAutotuneParams(MAX_QUALITY_PRESETS[m]);
+          }
+          await runVectorize(true);
+        }
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        benchBtn.disabled = false;
+        convBtn.disabled = false;
+        tuneBtn.disabled = false;
+        benchBtn.textContent = prevText;
       }
     });
 
