@@ -18,6 +18,7 @@ from svgder.engines.canny import CannyOptions, vectorize_canny
 from svgder.engines.floodfill import FloodFillOptions, preview_floodfill, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, preview_gremlin, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
+from svgder.engines.stringart import StringArtOptions, vectorize_stringart
 
 STATIC_DIR = Path(__file__).parent / "static"
 WORKSPACE_ROOT = Path.cwd()
@@ -98,6 +99,12 @@ async def api_vectorize(
     flood_min_area: float = Form(default=20.0),
     flood_max_stroke: float = Form(default=12.0),
     flood_detect_strokes: bool = Form(default=True),
+    string_lines: int = Form(default=1200),
+    string_pins: int = Form(default=360),
+    string_ring_scale: float = Form(default=3.0),
+    string_color: str = Form(default="color"),
+    string_crop: str = Form(default="rect"),
+    string_opacity: float = Form(default=0.30),
 ) -> JSONResponse:
     if file is not None:
         raw = await file.read()
@@ -159,6 +166,18 @@ async def api_vectorize(
                 detect_strokes=flood_detect_strokes,
             ),
         )
+    elif mode == "stringart":
+        svg, stats = vectorize_stringart(
+            img,
+            StringArtOptions(
+                lines=max(50, min(5000, string_lines)),
+                pins=max(36, min(1080, string_pins)),
+                ring_scale=max(1.0, min(6.0, string_ring_scale)),
+                color_mode=string_color if string_color in ("color", "mono", "cmyk") else "color",  # type: ignore[arg-type]
+                crop=string_crop if string_crop in ("rect", "circle") else "rect",  # type: ignore[arg-type]
+                line_opacity=max(0.05, min(1.0, string_opacity)),
+            ),
+        )
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported mode: {mode}")
 
@@ -199,6 +218,12 @@ async def api_preview(
     flood_color_tol: float = Form(default=18.0),
     flood_edge_sens: float = Form(default=28.0),
     flood_min_area: float = Form(default=20.0),
+    string_lines: int = Form(default=1200),
+    string_pins: int = Form(default=360),
+    string_ring_scale: float = Form(default=3.0),
+    string_color: str = Form(default="color"),
+    string_crop: str = Form(default="rect"),
+    string_opacity: float = Form(default=0.30),
 ) -> JSONResponse:
     if file is not None:
         raw = await file.read()
@@ -266,6 +291,19 @@ async def api_preview(
             LowPolyOptions(
                 points=max(80, min(1200, poly_points)),
                 wireframe=wireframe,
+            ),
+        )
+    elif mode == "stringart":
+        svg, _ = vectorize_stringart(
+            small,
+            StringArtOptions(
+                lines=max(50, min(300, string_lines)),
+                pins=max(36, min(1080, string_pins)),
+                ring_scale=max(1.0, min(6.0, string_ring_scale)),
+                color_mode=string_color if string_color in ("color", "mono", "cmyk") else "color",  # type: ignore[arg-type]
+                crop=string_crop if string_crop in ("rect", "circle") else "rect",  # type: ignore[arg-type]
+                line_opacity=max(0.05, min(1.0, string_opacity)),
+                work_size=160,
             ),
         )
     else:
@@ -378,6 +416,12 @@ async def api_autotune(
         nb = int(np.clip(80 + color_std * 6.0, 100, 380))
         nb = int(round(nb / 20.0) * 20)
         params = {"n_blobs": nb}
+    elif mode == "stringart":
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        lap_var = float(cv2.Laplacian(gray, cv2.CV_32F).var())
+        slines = int(np.clip(800 + lap_var * 0.5, 800, 2200))
+        slines = int(round(slines / 100.0) * 100)
+        params = {"string_lines": slines, "string_ring_scale": 3.0}
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported mode: {mode}")
 

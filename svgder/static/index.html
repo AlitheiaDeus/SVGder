@@ -228,11 +228,11 @@
   <aside>
     <div>
       <h1>SVGder Studio</h1>
-      <div class="subtitle">Gremlin · Canny · Blobs · Low-Poly · Floodfill</div>
+      <div class="subtitle">Gremlin · Canny · Blobs · Low-Poly · Floodfill · String Art</div>
     </div>
 
     <div class="dropzone" id="dropzone">
-      Drop PNG / JPG here or click to upload<br/>
+      Drop PNG / JPG here, click to upload, or paste (Ctrl+V)<br/>
       <small>(Ramapillar.jpeg preloaded)</small>
       <input type="file" id="fileInput" accept="image/*" class="hidden" />
     </div>
@@ -243,6 +243,7 @@
       <button class="tab" data-mode="blobs">Blobs</button>
       <button class="tab" data-mode="lowpoly">Low-Poly</button>
       <button class="tab" data-mode="floodfill">Floodfill</button>
+      <button class="tab" data-mode="stringart">String Art</button>
     </div>
 
     <div class="control-group" id="gremlinControls">
@@ -297,6 +298,30 @@
       <label>Max Outline Width <span id="floodStrokeVal">12</span>px</label>
       <input type="range" id="floodMaxStroke" min="3" max="24" step="1" value="12" />
       <label><input type="checkbox" id="floodDetectStrokes" checked /> Detect outlines vs. fills</label>
+    </div>
+
+    <div class="control-group hidden" id="stringArtControls">
+      <label>Threads <span id="stringLinesVal">1200</span></label>
+      <input type="range" id="stringLines" min="200" max="3000" step="100" value="1200" />
+      <label>Outer Ring Pins <span id="stringPinsVal">360</span></label>
+      <input type="range" id="stringPins" min="120" max="720" step="30" value="360" />
+      <label>Ring Scale <span id="stringRingVal">3.0</span>x</label>
+      <input type="range" id="stringRingScale" min="1.0" max="5.0" step="0.5" value="3.0" />
+      <label>Color Mode
+        <select id="stringColor">
+          <option value="color" selected>Full Color</option>
+          <option value="cmyk">CMYK Threads</option>
+          <option value="mono">Mono Black</option>
+        </select>
+      </label>
+      <label>Crop Shape
+        <select id="stringCrop">
+          <option value="rect" selected>Rectangle</option>
+          <option value="circle">Circle</option>
+        </select>
+      </label>
+      <label>Thread Opacity <span id="stringOpacityVal">0.30</span></label>
+      <input type="range" id="stringOpacity" min="0.05" max="0.70" step="0.05" value="0.30" />
     </div>
 
     <div style="display:flex; gap:8px;">
@@ -398,6 +423,9 @@
       if (mode === "floodfill") {
         return `${sig}|floodfill|${$("floodColorTol").value}|${$("floodEdgeSens").value}|${$("floodMinArea").value}|${$("floodMaxStroke").value}|${$("floodDetectStrokes").checked}|${$("tolerance").value}`;
       }
+      if (mode === "stringart") {
+        return `${sig}|stringart|${$("stringLines").value}|${$("stringPins").value}|${$("stringRingScale").value}|${$("stringColor").value}|${$("stringCrop").value}|${$("stringOpacity").value}`;
+      }
       return `${sig}|${mode}`;
     }
 
@@ -411,7 +439,7 @@
       box.style.display = "block";
       const rows = Array.from(modeTradeoffs.entries()).sort((a, b) => a[1].elapsed_ms - b[1].elapsed_ms);
       body.innerHTML = rows.map(([m, st]) => {
-        const elems = st.paths ?? st.strokes ?? st.blobs ?? st.triangles ?? "—";
+        const elems = st.paths ?? st.strokes ?? st.blobs ?? st.triangles ?? st.lines ?? "—";
         const kb = (st.bytes / 1024).toFixed(1) + " KB";
         const diffTxt = st.diff_pct !== undefined ? `${st.diff_pct.toFixed(1)}%` : "…";
         const activeStyle = m === currentMode ? "color:var(--accent); font-weight:600;" : "color:var(--muted);";
@@ -439,6 +467,7 @@
       lowpoly: "#50fa7b",
       canny: "#f1fa8c",
       blobs: "#bd93f9",
+      stringart: "#ffb86c",
     };
 
     function renderRadarChart(rows) {
@@ -449,7 +478,7 @@
       }
       const minMs = Math.min(...rows.map(([, s]) => Math.max(1, s.elapsed_ms)));
       const minBytes = Math.min(...rows.map(([, s]) => Math.max(1, s.bytes)));
-      const minElems = Math.min(...rows.map(([, s]) => Math.max(1, s.paths ?? s.strokes ?? s.blobs ?? s.triangles ?? 1)));
+      const minElems = Math.min(...rows.map(([, s]) => Math.max(1, s.paths ?? s.strokes ?? s.blobs ?? s.triangles ?? s.lines ?? 1)));
 
       const size = 210;
       const cx = size / 2;
@@ -637,6 +666,7 @@
         $("blobsControls").classList.toggle("hidden", currentMode !== "blobs");
         $("lowpolyControls").classList.toggle("hidden", currentMode !== "lowpoly");
         $("floodSearchControls").classList.toggle("hidden", currentMode !== "floodfill");
+        $("stringArtControls").classList.toggle("hidden", currentMode !== "stringart");
         runVectorize();
       });
     });
@@ -667,6 +697,10 @@
     $("floodEdgeSens").addEventListener("input", (e) => ($("floodEdgeVal").textContent = e.target.value));
     $("floodMinArea").addEventListener("input", (e) => ($("floodAreaVal").textContent = e.target.value));
     $("floodMaxStroke").addEventListener("input", (e) => ($("floodStrokeVal").textContent = e.target.value));
+    $("stringLines").addEventListener("input", (e) => ($("stringLinesVal").textContent = e.target.value));
+    $("stringPins").addEventListener("input", (e) => ($("stringPinsVal").textContent = e.target.value));
+    $("stringRingScale").addEventListener("input", (e) => ($("stringRingVal").textContent = parseFloat(e.target.value).toFixed(1)));
+    $("stringOpacity").addEventListener("input", (e) => ($("stringOpacityVal").textContent = parseFloat(e.target.value).toFixed(2)));
 
     const dz = $("dropzone");
     dz.addEventListener("click", () => $("fileInput").click());
@@ -679,6 +713,34 @@
     });
     $("fileInput").addEventListener("change", (e) => {
       if (e.target.files[0]) setFile(e.target.files[0]);
+    });
+    window.addEventListener("paste", (e) => {
+      const cd = e.clipboardData;
+      if (!cd) return;
+      let imageFile = null;
+      if (cd.items) {
+        for (const item of cd.items) {
+          if (item.type && item.type.startsWith("image/")) {
+            imageFile = item.getAsFile();
+            if (imageFile) break;
+          }
+        }
+      }
+      if (!imageFile && cd.files) {
+        for (const f of cd.files) {
+          if (f.type && f.type.startsWith("image/")) {
+            imageFile = f;
+            break;
+          }
+        }
+      }
+      if (!imageFile) return;
+      e.preventDefault();
+      if (!imageFile.name) {
+        const ext = (imageFile.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
+        imageFile = new File([imageFile], `pasted-image.${ext}`, { type: imageFile.type || "image/png" });
+      }
+      setFile(imageFile);
     });
 
     function setFile(file) {
@@ -776,7 +838,7 @@
       const modeForResult = st.engine;
       $("stEngine").textContent = fromCache ? `${st.engine} (cached)` : st.engine;
       $("stTime").textContent = `${st.elapsed_ms} ms`;
-      $("stElems").textContent = st.paths ?? st.strokes ?? st.blobs ?? st.triangles ?? "—";
+      $("stElems").textContent = st.paths ?? st.strokes ?? st.blobs ?? st.triangles ?? st.lines ?? "—";
       $("stSize").textContent = `${(st.bytes / 1024).toFixed(1)} KB`;
       $("stDiff").textContent = st.diff_pct !== undefined ? `${st.diff_pct.toFixed(1)}%` : "…";
       modeTradeoffs.set(modeForResult, st);
@@ -825,6 +887,12 @@
         fd.append("flood_min_area", $("floodMinArea").value);
         fd.append("flood_max_stroke", $("floodMaxStroke").value);
         fd.append("flood_detect_strokes", $("floodDetectStrokes").checked ? "true" : "false");
+        fd.append("string_lines", $("stringLines").value);
+        fd.append("string_pins", $("stringPins").value);
+        fd.append("string_ring_scale", $("stringRingScale").value);
+        fd.append("string_color", $("stringColor").value);
+        fd.append("string_crop", $("stringCrop").value);
+        fd.append("string_opacity", $("stringOpacity").value);
 
         const res = await fetch("/api/vectorize", { method: "POST", body: fd });
         const data = await res.json();
@@ -880,6 +948,14 @@
           $("nBlobs").value = p.n_blobs;
           $("blobsVal").textContent = p.n_blobs;
         }
+        if (p.string_lines !== undefined) {
+          $("stringLines").value = p.string_lines;
+          $("stringLinesVal").textContent = p.string_lines;
+        }
+        if (p.string_ring_scale !== undefined) {
+          $("stringRingScale").value = p.string_ring_scale;
+          $("stringRingVal").textContent = parseFloat(p.string_ring_scale).toFixed(1);
+        }
         await runVectorize(true);
       } catch (err) {
         alert(err.message);
@@ -913,6 +989,12 @@
       fd.append("flood_min_area", $("floodMinArea").value);
       fd.append("flood_max_stroke", $("floodMaxStroke").value);
       fd.append("flood_detect_strokes", $("floodDetectStrokes").checked ? "true" : "false");
+      fd.append("string_lines", $("stringLines").value);
+      fd.append("string_pins", $("stringPins").value);
+      fd.append("string_ring_scale", $("stringRingScale").value);
+      fd.append("string_color", $("stringColor").value);
+      fd.append("string_crop", $("stringCrop").value);
+      fd.append("string_opacity", $("stringOpacity").value);
       return fd;
     }
 
@@ -945,6 +1027,7 @@
       "nBlobs", "softGaussian",
       "polyPoints", "wireframe",
       "floodColorTol", "floodEdgeSens", "floodMinArea",
+      "stringLines", "stringPins", "stringRingScale", "stringColor", "stringCrop", "stringOpacity",
     ].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener(el.type === "range" ? "input" : "change", schedulePreview);

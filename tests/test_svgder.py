@@ -12,6 +12,7 @@ from svgder.engines.canny import CannyOptions, vectorize_canny
 from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
+from svgder.engines.stringart import StringArtOptions, vectorize_stringart
 
 
 def _make_synthetic_image() -> np.ndarray:
@@ -86,6 +87,30 @@ def test_floodfill_engine_valid_svg() -> None:
     assert stats["fills"] > 0
 
 
+def test_stringart_engine_valid_svg() -> None:
+    img = _make_synthetic_image()
+    for mode, crop in (("color", "rect"), ("mono", "circle"), ("cmyk", "rect")):
+        svg, stats = vectorize_stringart(
+            img,
+            StringArtOptions(
+                lines=40,
+                pins=72,
+                ring_scale=3.0,
+                color_mode=mode,  # type: ignore[arg-type]
+                crop=crop,  # type: ignore[arg-type]
+                work_size=64,
+                candidates_per_step=64,
+            ),
+        )
+        root = ET.fromstring(svg)
+        assert root.tag.endswith("svg")
+        assert stats["engine"] == "stringart"
+        assert stats["ring_scale"] == 3.0
+        assert stats["color_mode"] == mode
+        assert stats["crop"] == crop
+        assert stats["lines"] > 0
+
+
 if __name__ == "__main__":
     test_curve_fitting_valid_path()
     test_gremlin_engine_valid_svg()
@@ -93,4 +118,5 @@ if __name__ == "__main__":
     test_blobs_engine_valid_svg()
     test_lowpoly_engine_valid_svg()
     test_floodfill_engine_valid_svg()
+    test_stringart_engine_valid_svg()
     print("All SVGder tests passed!")

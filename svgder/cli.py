@@ -13,6 +13,7 @@ from svgder.engines.canny import CannyOptions, vectorize_canny
 from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
+from svgder.engines.stringart import StringArtOptions, vectorize_stringart
 
 
 def convert_file(
@@ -33,6 +34,12 @@ def convert_file(
     flood_min_area: float = 20.0,
     flood_max_stroke: float = 12.0,
     flood_detect_strokes: bool = True,
+    string_lines: int = 1200,
+    string_pins: int = 360,
+    string_ring_scale: float = 3.0,
+    string_color: str = "color",
+    string_crop: str = "rect",
+    string_opacity: float = 0.30,
 ) -> dict:
     img = cv2.imread(str(input_path), cv2.IMREAD_COLOR)
     if img is None:
@@ -85,6 +92,18 @@ def convert_file(
                 detect_strokes=flood_detect_strokes,
             ),
         )
+    elif mode == "stringart":
+        svg, stats = vectorize_stringart(
+            img,
+            StringArtOptions(
+                lines=string_lines,
+                pins=string_pins,
+                ring_scale=string_ring_scale,
+                color_mode=string_color,  # type: ignore[arg-type]
+                crop=string_crop,  # type: ignore[arg-type]
+                line_opacity=string_opacity,
+            ),
+        )
     else:
         raise ValueError(f"Unknown mode: {mode}")
 
@@ -107,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "-m",
         "--mode",
-        choices=["gremlin", "canny", "blobs", "lowpoly", "floodfill", "all"],
+        choices=["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "all"],
         default="gremlin",
         help="Vectorization engine (default: gremlin).",
     )
@@ -125,6 +144,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--flood-min-area", type=float, default=20.0, help="Min region area in flood-search mode.")
     parser.add_argument("--flood-max-stroke", type=float, default=12.0, help="Max outline width in flood-search mode.")
     parser.add_argument("--no-flood-strokes", action="store_true", help="Disable outline-vs-fill detection in flood-search mode.")
+    parser.add_argument("--string-lines", type=int, default=1200, help="Number of threads in stringart mode (default: 1200).")
+    parser.add_argument("--string-pins", type=int, default=360, help="Number of outer-ring pins in stringart mode (default: 360).")
+    parser.add_argument("--string-ring-scale", type=float, default=3.0, help="Virtual pin circle diameter multiplier in stringart mode (default: 3.0).")
+    parser.add_argument("--string-color", choices=["color", "mono", "cmyk"], default="color", help="Color solver in stringart mode (default: color).")
+    parser.add_argument("--string-crop", choices=["rect", "circle"], default="rect", help="Crop shape in stringart mode (default: rect).")
+    parser.add_argument("--string-opacity", type=float, default=0.30, help="Thread opacity in stringart mode (default: 0.30).")
     parser.add_argument("--serve", action="store_true", help="Launch the interactive SVGder Studio web UI.")
     parser.add_argument("--port", type=int, default=8765, help="Port for --serve (default: 8765).")
 
@@ -142,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
     inp = Path(args.input)
     if args.mode == "all":
         stem = inp.with_suffix("")
-        for m in ("gremlin", "canny", "blobs", "lowpoly", "floodfill"):
+        for m in ("gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart"):
             out = Path(f"{stem}_{m}.svg")
             stats = convert_file(
                 inp,
@@ -162,6 +187,12 @@ def main(argv: list[str] | None = None) -> int:
                 flood_min_area=args.flood_min_area,
                 flood_max_stroke=args.flood_max_stroke,
                 flood_detect_strokes=not args.no_flood_strokes,
+                string_lines=args.string_lines,
+                string_pins=args.string_pins,
+                string_ring_scale=args.string_ring_scale,
+                string_color=args.string_color,
+                string_crop=args.string_crop,
+                string_opacity=args.string_opacity,
             )
             print(f"[{m}] -> {out} | {stats}")
         return 0
@@ -185,6 +216,12 @@ def main(argv: list[str] | None = None) -> int:
         flood_min_area=args.flood_min_area,
         flood_max_stroke=args.flood_max_stroke,
         flood_detect_strokes=not args.no_flood_strokes,
+        string_lines=args.string_lines,
+        string_pins=args.string_pins,
+        string_ring_scale=args.string_ring_scale,
+        string_color=args.string_color,
+        string_crop=args.string_crop,
+        string_opacity=args.string_opacity,
     )
     print(f"[{args.mode}] -> {out} | {stats}")
     return 0
