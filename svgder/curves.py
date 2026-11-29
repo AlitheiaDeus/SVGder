@@ -2,11 +2,81 @@
 
 from __future__ import annotations
 
+import atexit
 import math
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import threading
 from typing import Iterable
 
 import cv2
 import numpy as np
+
+_CURVES_BIN = (
+    Path(__file__).resolve().parents[1]
+    / "native"
+    / "curves-rs"
+    / "target"
+    / "release"
+    / ("curves-rs.exe" if sys.platform == "win32" else "curves-rs")
+)
+_CURVES_LOCK = threading.Lock()
+_CURVES_WORKER: subprocess.Popen[bytes] | None = None
+
+
+def _shutdown_curves_worker() -> None:
+    global _CURVES_WORKER
+    proc = _CURVES_WORKER
+    _CURVES_WORKER = None
+    if proc is not None and proc.poll() is None:
+        try:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            proc.wait(timeout=1.0)
+        except Exception:
+            proc.kill()
+
+
+atexit.register(_shutdown_curves_worker)
+
+
+def _fit_contour_rust(
+    pts: np.ndarray,
+    tolerance: float,
+    corner_angle_deg: float,
+    closed: bool,
+) -> str | None:
+    global _CURVES_WORKER
+    if not _CURVES_BIN.exists():
+        return None
+    pts_f64 = np.ascontiguousarray(pts, dtype=np.float64)
+    n = int(pts_f64.shape[0])
+    header = struct.pack("<IIdd", n, 1 if closed else 0, float(tolerance), float(corner_angle_deg))
+    payload = pts_f64.tobytes()
+
+    with _CURVES_LOCK:
+        proc = _CURVES_WORKER
+        if proc is None or proc.poll() is not None:
+            proc = subprocess.Popen(
+                [str(_CURVES_BIN)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                bufsize=0,
+            )
+            _CURVES_WORKER = proc
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(header + payload)
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+            if not line:
+                raise BrokenPipeError("curves-rs EOF")
+            return line.decode("ascii").rstrip("\r\n")
+        except (OSError, BrokenPipeError, ValueError):
+            _shutdown_curves_worker()
+            return None
 
 
 def _contour_perimeter(pts: np.ndarray) -> float:
@@ -267,11 +337,16 @@ def fit_closed_contour_to_commands(
     tolerance: float = 1.0,
     corner_angle_deg: float = 42.0,
     closed: bool = True,
+    use_native: bool = True,
 ) -> str:
     """Convert a dense contour Nx2 array into an SVG path string (M ... C/L ... Z)."""
     n = len(pts)
-    if n < 2:
+    if n < 2 or (closed and n < 3):
         return ""
+    if use_native:
+        native_out = _fit_contour_rust(pts, tolerance, corner_angle_deg, closed)
+        if native_out is not None:
+            return native_out
     if not closed:
         t1 = _endpoint_tangent(pts, at_start=True)
         t2 = _endpoint_tangent(pts, at_start=False)
