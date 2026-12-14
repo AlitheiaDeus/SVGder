@@ -13,6 +13,8 @@ from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
 from svgder.engines.stringart import StringArtOptions, vectorize_stringart
+from svgder.layers import LayerSpec, vectorize_layers
+from svgder.segmenter import get_backends_status, get_session_store, is_sam_available, preprocess_for_encoder
 
 
 def _make_synthetic_image() -> np.ndarray:
@@ -111,6 +113,93 @@ def test_stringart_engine_valid_svg() -> None:
         assert stats["lines"] > 0
 
 
+def test_masked_gremlin_and_floodfill() -> None:
+    import cv2
+
+    img = _make_synthetic_image()
+    mask = np.zeros((160, 160), dtype=bool)
+    cv2.circle(mask.view(np.uint8), (80, 80), 48, 1, -1)
+
+    svg_g, stats_g = vectorize_gremlin(img, GremlinOptions(colors=6), fg_mask=mask)
+    assert ET.fromstring(svg_g).tag.endswith("svg")
+    assert stats_g["paths"] > 0
+
+    svg_f, stats_f = vectorize_floodfill(img, FloodFillOptions(color_tolerance=16.0), fg_mask=mask)
+    assert ET.fromstring(svg_f).tag.endswith("svg")
+    assert stats_f["paths"] > 0
+
+    empty = np.zeros((160, 160), dtype=bool)
+    _, stats_empty = vectorize_gremlin(img, GremlinOptions(colors=6), fg_mask=empty)
+    assert stats_empty["paths"] == 0
+
+
+def test_vectorize_layers_grouped_svg() -> None:
+    import cv2
+
+    img = _make_synthetic_image()
+    circle_mask = np.zeros((160, 160), dtype=bool)
+    cv2.circle(circle_mask.view(np.uint8), (80, 80), 48, 1, -1)
+
+    diamond_mask = np.zeros((160, 160), dtype=bool)
+    pts = np.array([[80, 50], [95, 80], [80, 110], [65, 80]], dtype=np.int32)
+    cv2.fillPoly(diamond_mask.view(np.uint8), [pts], 1)
+
+    layers = [
+        LayerSpec(name="circle", mask=circle_mask & ~diamond_mask),
+        LayerSpec(name="diamond", mask=diamond_mask),
+    ]
+    for mode in ("gremlin", "floodfill"):
+        svg, stats = vectorize_layers(img, layers, mode=mode)
+        root = ET.fromstring(svg)
+        group_ids = [el.attrib.get("id") for el in root if el.tag.endswith("g")]
+        assert group_ids == ["circle", "diamond"]
+        assert stats["layers"] == 2
+        assert stats["paths"] > 0
+
+    try:
+        vectorize_layers(img, layers, mode="canny")
+        raise AssertionError("Expected ValueError for unsupported layer mode 'canny'")
+    except ValueError:
+        pass
+
+
+def test_segmenter_status_and_preprocess() -> None:
+    status = is_sam_available()
+    assert "installed" in status and "models_cached" in status and "hint" in status
+    backends = get_backends_status()
+    assert backends["cv"]["available"] is True
+    assert "mobilesam" in backends and "sam3" in backends
+
+    img = _make_synthetic_image()
+    tensor, orig_size, scale = preprocess_for_encoder(img)
+    assert tensor.shape == (1, 3, 1024, 1024)
+    assert tensor.dtype == np.float32
+    assert orig_size == (160, 160)
+    assert abs(scale - 1024.0 / 160.0) < 1e-5
+
+
+def test_cv_backend_prompt_box_and_auto_segment() -> None:
+    img = _make_synthetic_image()
+    store = get_session_store()
+    sess = store.init_session(img, backend="cv")
+    assert sess.backend == "cv"
+
+    # Point inside diamond
+    m_pt = store.predict_mask(sess.session_id, points=[{"x": 80, "y": 80, "label": 1}])
+    assert m_pt.shape == (160, 160)
+    assert int(np.count_nonzero(m_pt)) > 0
+
+    # Box around circle
+    m_box = store.predict_mask(sess.session_id, box=[25, 25, 135, 135])
+    assert m_box.shape == (160, 160)
+    assert int(np.count_nonzero(m_box)) > 0
+
+    # Auto-segment
+    detail, segs = store.auto_segment(sess.session_id, auto_tune=True)
+    assert 1 <= detail <= 10
+    assert len(segs) >= 1
+
+
 if __name__ == "__main__":
     test_curve_fitting_valid_path()
     test_gremlin_engine_valid_svg()
@@ -119,4 +208,8 @@ if __name__ == "__main__":
     test_lowpoly_engine_valid_svg()
     test_floodfill_engine_valid_svg()
     test_stringart_engine_valid_svg()
+    test_masked_gremlin_and_floodfill()
+    test_vectorize_layers_grouped_svg()
+    test_segmenter_status_and_preprocess()
+    test_cv_backend_prompt_box_and_auto_segment()
     print("All SVGder tests passed!")

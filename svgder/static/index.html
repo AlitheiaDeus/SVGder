@@ -286,6 +286,169 @@
       transform: scale(1.06);
       background: #231b30;
     }
+    .tab:disabled {
+      opacity: 0.32;
+      cursor: not-allowed;
+    }
+    .image-tray {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 4px 2px;
+    }
+    .tray-thumb {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      border: 2px solid var(--border);
+      object-fit: cover;
+      cursor: pointer;
+      flex-shrink: 0;
+      background: #14101c;
+    }
+    .tray-thumb.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 8px rgba(255, 111, 181, 0.45);
+    }
+    .seg-modal {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(12, 9, 18, 0.96);
+      display: flex;
+      flex-direction: column;
+    }
+    .seg-modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .seg-modal-body {
+      flex: 1;
+      min-height: 0;
+      display: grid;
+      grid-template-columns: 1fr 330px;
+    }
+    .seg-modal-stage {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: 18px;
+      background-image:
+        linear-gradient(45deg, #1b1724 25%, transparent 25%),
+        linear-gradient(-45deg, #1b1724 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #1b1724 75%),
+        linear-gradient(-45deg, transparent 75%, #1b1724 75%);
+      background-size: 20px 20px;
+      background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+      background-color: #14101b;
+    }
+    .seg-canvas-wrap {
+      position: relative;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+      background-image:
+        linear-gradient(45deg, #241f30 25%, transparent 25%),
+        linear-gradient(-45deg, #241f30 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, #241f30 75%),
+        linear-gradient(-45deg, transparent 75%, #241f30 75%);
+      background-size: 16px 16px;
+      background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+      background-color: #191522;
+    }
+    #segCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .seg-modal-side {
+      background: var(--panel);
+      border-left: 1px solid var(--border);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      min-height: 0;
+    }
+    .backend-pill {
+      background: #14101c;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+    .backend-pill.active {
+      color: var(--text);
+      border-color: var(--accent);
+      background: rgba(255, 111, 181, 0.16);
+    }
+    .backend-pill:disabled {
+      opacity: 0.38;
+      cursor: not-allowed;
+    }
+    .layer-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #1a1524;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .layer-row.active {
+      border-color: var(--accent);
+      background: #241b33;
+    }
+    .layer-swatch {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+    .layer-name-input {
+      flex: 1;
+      min-width: 0;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      font-size: 0.78rem;
+      outline: none;
+    }
+    .icon-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 2px 5px;
+      font-size: 0.7rem;
+      cursor: pointer;
+    }
+    .icon-btn:hover { color: var(--text); border-color: var(--accent2); }
+    .seg-banner {
+      font-size: 0.74rem;
+      color: var(--muted);
+      background: #1a1426;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 7px 9px;
+      line-height: 1.35;
+    }
+    .seg-banner code { color: var(--accent2); }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -297,10 +460,11 @@
     </div>
 
     <div class="dropzone" id="dropzone">
-      Drop PNG / JPG here, click to upload, or paste (Ctrl+V)<br/>
+      Drop PNG / JPG here (multi-file supported), click to upload, or paste (Ctrl+V)<br/>
       <small>(Ramapillar.jpeg preloaded)</small>
-      <input type="file" id="fileInput" accept="image/*" class="hidden" />
+      <input type="file" id="fileInput" accept="image/*" multiple class="hidden" />
     </div>
+    <div id="imageTray" class="image-tray hidden"></div>
 
     <div class="tabs" id="modeTabs">
       <button class="tab active" data-mode="gremlin">Gremlin</button>
@@ -389,6 +553,11 @@
       <input type="range" id="stringOpacity" min="0.05" max="0.70" step="0.05" value="0.30" />
     </div>
 
+    <div style="display:flex; gap:8px; align-items:center;">
+      <button class="btn secondary" id="openSegmentBtn" style="flex:1;">Segment</button>
+      <button class="icon-btn hidden" id="clearMaskBadgeBtn" title="Clear active mask/layers" style="padding:9px 10px;">✕ Mask</button>
+    </div>
+
     <div style="display:flex; gap:8px;">
       <button class="btn" id="convertBtn" style="flex:2;">Vectorize Image</button>
       <button class="btn secondary" id="autoTuneBtn" style="flex:1;" title="Sweep parameters on fast preview to find best balance">Auto-Tune</button>
@@ -463,6 +632,85 @@
       </div>
     </div>
   </main>
+
+  <!-- Dedicated Pre-Segment & Layer Studio Modal -->
+  <div class="seg-modal hidden" id="segModal">
+    <div class="seg-modal-header">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <strong style="font-size:0.98rem;">Segment &amp; Layer Studio</strong>
+        <div class="pill-row" id="backendPills">
+          <button class="backend-pill active" data-backend="cv" title="Built-in OpenCV (edge-barrier floodfill &amp; GrabCut)">CV (Default)</button>
+          <button class="backend-pill" data-backend="mobilesam" title="Checking...">MobileSAM</button>
+          <button class="backend-pill" data-backend="sam3" title="Checking...">SAM 3</button>
+        </div>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <div class="pill-row" id="segPreviewPills">
+          <button class="pill active" data-segview="overlay">Overlay</button>
+          <button class="pill" data-segview="blank">Blank BG</button>
+          <button class="pill" data-segview="cropped">Cropped</button>
+          <button class="pill" data-segview="split">Split</button>
+        </div>
+        <label id="segSplitWrap" class="hidden" style="gap:6px; font-size:0.78rem;">Split <input type="range" id="segSplitRange" min="0" max="100" step="0.5" value="50" style="width:90px" /></label>
+        <button class="icon-btn" id="closeSegModalBtn" style="padding:5px 10px; font-size:0.82rem;">✕ Close</button>
+      </div>
+    </div>
+
+    <div id="sam3TextBar" class="hidden" style="display:flex; gap:8px; padding:8px 18px; background:#161120; border-bottom:1px solid var(--border); align-items:center;">
+      <span style="font-size:0.78rem; color:var(--accent2); font-weight:600;">SAM 3 Concepts:</span>
+      <input type="text" id="sam3PromptInput" placeholder="head, hair, shirt, axe, pants, boots" style="flex:1; background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:6px 10px; font-size:0.82rem;" />
+      <button class="btn secondary" id="sam3RunTextBtn" style="padding:6px 12px; font-size:0.8rem;">Extract Layers</button>
+    </div>
+
+    <div class="seg-modal-body">
+      <div class="seg-modal-stage" id="segModalStage">
+        <div class="seg-canvas-wrap" id="segCanvasWrap">
+          <canvas id="segCanvas"></canvas>
+          <div class="split-handle hidden" id="segSplitHandle" style="left: 50%"></div>
+        </div>
+      </div>
+
+      <div class="seg-modal-side">
+        <div class="seg-banner" id="segStatusBanner">Click: +part · Drag: box · Right/Alt-click: -exclude</div>
+
+        <div style="display:flex; gap:6px;">
+          <button class="btn secondary" id="autoSegBtn" style="flex:1.4; font-size:0.78rem; padding:7px;">Auto-Segment</button>
+          <button class="btn secondary" id="autoTuneSegBtn" style="flex:1; font-size:0.78rem; padding:7px;">Auto-Tune</button>
+        </div>
+
+        <label style="font-size:0.78rem;">Segment Detail <span id="segDetailVal">5</span></label>
+        <input type="range" id="segDetail" min="1" max="10" step="1" value="5" />
+        <label style="font-size:0.78rem;">Mask Tightness <span id="segThreshVal">0.25</span></label>
+        <input type="range" id="segThreshold" min="-1.0" max="3.5" step="0.25" value="0.25" />
+        <label style="font-size:0.78rem;">
+          <span>Punch Background Holes</span>
+          <input type="checkbox" id="segPunchBg" checked />
+        </label>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
+          <span style="font-weight:600; font-size:0.82rem; color:var(--text);">Layers</span>
+          <div style="display:flex; gap:4px;">
+            <button class="icon-btn" id="addLayerBtn">+ Layer</button>
+            <button class="icon-btn" id="clearPtsBtn">Clear Pts</button>
+            <button class="icon-btn" id="clearAllLayersBtn">Clear All</button>
+          </div>
+        </div>
+
+        <div id="layerList" style="display:flex; flex-direction:column; gap:6px; flex:1; min-height:100px; overflow-y:auto;"></div>
+
+        <label style="font-size:0.78rem;">
+          <span>Include Remainder Layer</span>
+          <input type="checkbox" id="includeRemainder" />
+        </label>
+
+        <div style="display:flex; flex-direction:column; gap:6px;">
+          <button class="btn secondary" id="applyCombinedBtn" style="font-size:0.8rem; padding:8px;" title="Merge visible layers into one mask and vectorize with any engine">Send Combined Mask to SVGder</button>
+          <button class="btn" id="applyPerLayerBtn" style="font-size:0.82rem; padding:9px;" title="Vectorize each visible layer into named &lt;g&gt; groups">Send Per-Layer (&lt;g&gt;) to SVGder</button>
+          <button class="btn secondary" id="downloadZipBtn" style="font-size:0.78rem; padding:8px;" title="Download combined.svg + individual layers/*.svg + manifest.json">Download All Layers (.ZIP)</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script>
     let currentFile = null;
@@ -837,10 +1085,10 @@
     dz.addEventListener("drop", (e) => {
       e.preventDefault();
       dz.classList.remove("drag");
-      if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+      if (e.dataTransfer.files && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
     });
     $("fileInput").addEventListener("change", (e) => {
-      if (e.target.files[0]) setFile(e.target.files[0]);
+      if (e.target.files && e.target.files.length) addFiles(e.target.files);
     });
     window.addEventListener("paste", (e) => {
       const cd = e.clipboardData;
@@ -890,13 +1138,62 @@
       fitCanvasToImage();
     }
 
-    function setFile(file) {
-      currentFile = file;
+    const uploadedTray = []; // [{ file, url }]
+    let activeTrayIdx = -1;
+    let activeCombinedMaskB64 = null;
+
+    function renderImageTray() {
+      const tray = $("imageTray");
+      if (uploadedTray.length <= 1) {
+        tray.classList.add("hidden");
+        tray.innerHTML = "";
+        return;
+      }
+      tray.classList.remove("hidden");
+      tray.innerHTML = "";
+      uploadedTray.forEach((item, idx) => {
+        const img = document.createElement("img");
+        img.className = "tray-thumb" + (idx === activeTrayIdx ? " active" : "");
+        img.src = item.url;
+        img.title = item.file.name;
+        img.onclick = () => selectTrayImage(idx);
+        tray.appendChild(img);
+      });
+    }
+
+    function selectTrayImage(idx) {
+      if (idx < 0 || idx >= uploadedTray.length) return;
+      activeTrayIdx = idx;
+      const item = uploadedTray[idx];
+      currentFile = item.file;
+      activeCombinedMaskB64 = null;
+      if (typeof updateMaskBadge === "function") updateMaskBadge();
       svgCache.clear();
       modeTradeoffs.clear();
       renderTracker();
-      $("rasterPreview").src = URL.createObjectURL(file);
-      runVectorize();
+      if (typeof resetSegmentState === "function") resetSegmentState();
+      $("rasterPreview").src = item.url;
+      $("svgContainer").innerHTML = "";
+      lastSvg = "";
+      $("downloadBtn").disabled = true;
+      $("copyViewBtn").disabled = true;
+      $("downloadViewBtn").disabled = true;
+      document.querySelector('.pill[data-view="raster"]').click();
+      renderImageTray();
+    }
+
+    function addFiles(fileList) {
+      const imgs = [...fileList].filter((f) => f && f.type && f.type.startsWith("image/"));
+      if (!imgs.length) return;
+      const startIdx = uploadedTray.length;
+      for (const f of imgs) {
+        uploadedTray.push({ file: f, url: URL.createObjectURL(f) });
+      }
+      selectTrayImage(startIdx);
+    }
+
+    function setFile(file) {
+      addFiles([file]);
     }
 
     async function computeSvgDiffPct(svgText) {
@@ -1005,7 +1302,8 @@
     }
 
     async function runVectorize(forceRefresh = false) {
-      const cacheKey = getModeCacheKey(currentMode);
+      const maskTag = activeCombinedMaskB64 ? `|mask:${activeCombinedMaskB64.length}` : "";
+      const cacheKey = getModeCacheKey(currentMode) + maskTag;
       if (!forceRefresh && svgCache.has(cacheKey)) {
         applyVectorResult(svgCache.get(cacheKey), true);
         return;
@@ -1017,6 +1315,7 @@
         const fd = new FormData();
         if (currentFile) fd.append("file", currentFile);
         else fd.append("use_sample", "true");
+        if (activeCombinedMaskB64) fd.append("mask_png_b64", activeCombinedMaskB64);
         fd.append("mode", currentMode);
         fd.append("colors", $("colors").value);
         fd.append("tolerance", $("tolerance").value);
@@ -1456,7 +1755,855 @@
       }
     });
 
-    runVectorize();
+    // ---- Dedicated Pre-Segment & Layer Studio (CV / MobileSAM / SAM 3) ----
+    const LAYER_COLORS = ["#ff6fb5", "#8be9fd", "#50fa7b", "#ffb86c", "#bd93f9", "#f1fa8c"];
+    const MASK_AWARE_MODES = new Set(["gremlin", "floodfill"]);
+    let segModalOpen = false;
+    let segBackend = "cv";
+    let segPreviewMode = "overlay"; // overlay | blank | cropped | split
+    let segBackendsStatus = null;
+    let segSessionId = null;
+    let segSessionBackend = null;
+    let segImgW = 0;
+    let segImgH = 0;
+    let segLayers = [];
+    let activeLayerIdx = -1;
+    let segDragStart = null;
+    let segDragCur = null;
+    let segPointerDown = null;
+
+    function hslToHex(h, s, l) {
+      s /= 100; l /= 100;
+      const k = (n) => (n + h / 30) % 12;
+      const a = s * Math.min(l, 1 - l);
+      const f = (n) => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+      const toHex = (x) => Math.round(255 * x).toString(16).padStart(2, "0");
+      return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`;
+    }
+
+    function updateMaskBadge() {
+      const btn = $("openSegmentBtn");
+      const clr = $("clearMaskBadgeBtn");
+      const validCount = segLayers.filter((l) => l.visible && l.maskB64).length;
+      if (activeCombinedMaskB64) {
+        btn.textContent = "Segment (Masked)";
+        clr.classList.remove("hidden");
+      } else if (validCount > 0) {
+        btn.textContent = `Segment (${validCount}L)`;
+        clr.classList.remove("hidden");
+      } else {
+        btn.textContent = "Segment";
+        clr.classList.add("hidden");
+      }
+    }
+
+    $("clearMaskBadgeBtn").addEventListener("click", () => {
+      activeCombinedMaskB64 = null;
+      resetSegmentState();
+      updateMaskBadge();
+    });
+
+    function resetSegmentState() {
+      segSessionId = null;
+      segSessionBackend = null;
+      segImgW = 0;
+      segImgH = 0;
+      segLayers = [];
+      activeLayerIdx = -1;
+      updateMaskBadge();
+      if (segModalOpen) {
+        addSegLayer();
+        ensureSegSession().catch(() => {});
+      } else {
+        renderLayerList();
+        renderSegCanvas();
+      }
+    }
+
+    function addSegLayer(name = null) {
+      const idx = segLayers.length;
+      const color = LAYER_COLORS[idx % LAYER_COLORS.length];
+      segLayers.push({
+        id: `layer-${Date.now().toString(36)}-${idx}`,
+        name: name || `layer-${idx + 1}`,
+        color,
+        visible: true,
+        points: [],
+        box: null,
+        maskB64: null,
+        maskCanvas: null,
+        bbox: null,
+        areaPx: 0,
+      });
+      activeLayerIdx = segLayers.length - 1;
+      renderLayerList();
+      renderSegCanvas();
+    }
+
+    async function refreshSegStatus() {
+      try {
+        const res = await fetch("/api/segment/status");
+        const data = await res.json();
+        segBackendsStatus = data.backends || {};
+        document.querySelectorAll("#backendPills .backend-pill").forEach((pill) => {
+          const key = pill.dataset.backend;
+          const info = segBackendsStatus[key];
+          if (!info) return;
+          pill.disabled = !info.available;
+          pill.title = info.tooltip || "";
+        });
+        if (segBackendsStatus[segBackend] && !segBackendsStatus[segBackend].available) {
+          segBackend = "cv";
+        }
+        document.querySelectorAll("#backendPills .backend-pill").forEach((p) => {
+          p.classList.toggle("active", p.dataset.backend === segBackend);
+        });
+        $("sam3TextBar").classList.toggle("hidden", segBackend !== "sam3");
+      } catch {
+        $("segStatusBanner").textContent = "Could not reach /api/segment/status";
+      }
+    }
+
+    async function ensureSegSession() {
+      if (segSessionId && segSessionBackend === segBackend) return segSessionId;
+      const banner = $("segStatusBanner");
+      banner.textContent = segBackend === "cv"
+        ? "Initializing CV segmenter..."
+        : `Encoding image for ${segBackend.toUpperCase()}...`;
+      const fd = new FormData();
+      if (currentFile) fd.append("file", currentFile);
+      else fd.append("use_sample", "true");
+      fd.append("backend", segBackend);
+      const res = await fetch("/api/segment/init", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) {
+        banner.textContent = data.detail || "Segmenter init failed";
+        throw new Error(data.detail || "Segmenter init failed");
+      }
+      segSessionId = data.session_id;
+      segSessionBackend = segBackend;
+      segImgW = data.width;
+      segImgH = data.height;
+      banner.textContent = segBackend === "sam3"
+        ? "Enter comma-separated concepts above, or click/drag on the image."
+        : "Click: +part · Drag: box · Right/Alt-click: -exclude";
+      fitSegCanvas();
+      return segSessionId;
+    }
+
+    async function withSessionRetry(requestFn) {
+      await ensureSegSession();
+      let res = await requestFn(segSessionId);
+      if (res.status === 404) {
+        segSessionId = null;
+        await ensureSegSession();
+        res = await requestFn(segSessionId);
+      }
+      return res;
+    }
+
+    function fitSegCanvas() {
+      const stage = $("segModalStage");
+      const wrap = $("segCanvasWrap");
+      const img = $("rasterPreview");
+      const nw = segImgW || img.naturalWidth || 1;
+      const nh = segImgH || img.naturalHeight || 1;
+      const maxW = Math.max(240, stage.clientWidth - 36);
+      const maxH = Math.max(240, stage.clientHeight - 36);
+      const scale = Math.min(maxW / nw, maxH / nh);
+      wrap.style.width = `${Math.round(nw * scale)}px`;
+      wrap.style.height = `${Math.round(nh * scale)}px`;
+      renderSegCanvas();
+    }
+
+    $("openSegmentBtn").addEventListener("click", async () => {
+      segModalOpen = true;
+      $("segModal").classList.remove("hidden");
+      if (segLayers.length === 0) addSegLayer();
+      await refreshSegStatus();
+      fitSegCanvas();
+      ensureSegSession().catch(() => {});
+    });
+
+    $("closeSegModalBtn").addEventListener("click", () => {
+      segModalOpen = false;
+      $("segModal").classList.add("hidden");
+      updateMaskBadge();
+    });
+
+    window.addEventListener("resize", () => {
+      if (segModalOpen) fitSegCanvas();
+    });
+
+    document.querySelectorAll("#backendPills .backend-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        if (pill.disabled) return;
+        segBackend = pill.dataset.backend;
+        document.querySelectorAll("#backendPills .backend-pill").forEach((p) => {
+          p.classList.toggle("active", p === pill);
+        });
+        $("sam3TextBar").classList.toggle("hidden", segBackend !== "sam3");
+        segSessionId = null;
+        ensureSegSession().catch(() => {});
+      });
+    });
+
+    document.querySelectorAll("#segPreviewPills .pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        segPreviewMode = pill.dataset.segview;
+        document.querySelectorAll("#segPreviewPills .pill").forEach((p) => {
+          p.classList.toggle("active", p === pill);
+        });
+        const isSplit = segPreviewMode === "split";
+        $("segSplitWrap").classList.toggle("hidden", !isSplit);
+        $("segSplitHandle").classList.toggle("hidden", !isSplit);
+        renderSegCanvas();
+      });
+    });
+
+    $("segSplitRange").addEventListener("input", () => {
+      $("segSplitHandle").style.left = `${$("segSplitRange").value}%`;
+      renderSegCanvas();
+    });
+
+    (() => {
+      const handle = $("segSplitHandle");
+      const wrap = $("segCanvasWrap");
+      let dragging = false;
+      function setPct(clientX) {
+        const r = wrap.getBoundingClientRect();
+        if (r.width <= 0) return;
+        const pct = Math.max(0, Math.min(100, ((clientX - r.left) / r.width) * 100));
+        $("segSplitRange").value = String(Math.round(pct * 10) / 10);
+        handle.style.left = `${pct}%`;
+        renderSegCanvas();
+      }
+      handle.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        handle.classList.add("dragging");
+        handle.setPointerCapture(e.pointerId);
+        setPct(e.clientX);
+        e.preventDefault();
+      });
+      handle.addEventListener("pointermove", (e) => { if (dragging) setPct(e.clientX); });
+      const stop = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.remove("dragging");
+        if (handle.hasPointerCapture(e.pointerId)) handle.releasePointerCapture(e.pointerId);
+      };
+      handle.addEventListener("pointerup", stop);
+      handle.addEventListener("pointercancel", stop);
+    })();
+
+    $("addLayerBtn").addEventListener("click", () => addSegLayer());
+    $("clearPtsBtn").addEventListener("click", () => {
+      const layer = segLayers[activeLayerIdx];
+      if (!layer) return;
+      layer.points = [];
+      layer.box = null;
+      layer.maskB64 = null;
+      layer.maskCanvas = null;
+      layer.bbox = null;
+      layer.areaPx = 0;
+      renderLayerList();
+      renderSegCanvas();
+    });
+    $("clearAllLayersBtn").addEventListener("click", () => {
+      segLayers = [];
+      activeLayerIdx = -1;
+      addSegLayer();
+    });
+
+    function renderLayerList() {
+      const list = $("layerList");
+      list.innerHTML = "";
+      segLayers.forEach((layer, idx) => {
+        const row = document.createElement("div");
+        row.className = "layer-row" + (idx === activeLayerIdx ? " active" : "");
+        row.onclick = () => {
+          activeLayerIdx = idx;
+          renderLayerList();
+          renderSegCanvas();
+        };
+
+        const sw = document.createElement("span");
+        sw.className = "layer-swatch";
+        sw.style.background = layer.color;
+
+        const inp = document.createElement("input");
+        inp.className = "layer-name-input";
+        inp.value = layer.name;
+        inp.onclick = (e) => e.stopPropagation();
+        inp.onchange = () => { layer.name = inp.value.trim() || `layer-${idx + 1}`; };
+
+        const eye = document.createElement("button");
+        eye.className = "icon-btn";
+        eye.textContent = layer.visible ? "👁" : "—";
+        eye.title = "Toggle visibility";
+        eye.onclick = (e) => {
+          e.stopPropagation();
+          layer.visible = !layer.visible;
+          renderLayerList();
+          renderSegCanvas();
+        };
+
+        const up = document.createElement("button");
+        up.className = "icon-btn";
+        up.textContent = "↑";
+        up.title = "Move back in SVG order";
+        up.onclick = (e) => {
+          e.stopPropagation();
+          if (idx <= 0) return;
+          [segLayers[idx - 1], segLayers[idx]] = [segLayers[idx], segLayers[idx - 1]];
+          activeLayerIdx = idx - 1;
+          renderLayerList();
+          renderSegCanvas();
+        };
+
+        const del = document.createElement("button");
+        del.className = "icon-btn";
+        del.textContent = "✕";
+        del.title = "Remove layer";
+        del.onclick = (e) => {
+          e.stopPropagation();
+          segLayers.splice(idx, 1);
+          activeLayerIdx = Math.min(activeLayerIdx, segLayers.length - 1);
+          renderLayerList();
+          renderSegCanvas();
+        };
+
+        row.append(sw, inp, eye, up, del);
+        list.appendChild(row);
+      });
+    }
+
+    function buildMaskRenderables(b64, hexColor) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const w = img.width;
+          const h = img.height;
+          const c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          const ctx = c.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          const data = ctx.getImageData(0, 0, w, h);
+          const px = data.data;
+          const r = parseInt(hexColor.slice(1, 3), 16);
+          const g = parseInt(hexColor.slice(3, 5), 16);
+          const b = parseInt(hexColor.slice(5, 7), 16);
+
+          const onArr = new Uint8Array(w * h);
+          for (let i = 0; i < w * h; i++) onArr[i] = px[i * 4] > 127 ? 1 : 0;
+
+          const cutout = document.createElement("canvas");
+          cutout.width = w; cutout.height = h;
+          const cutCtx = cutout.getContext("2d");
+          const cutImg = cutCtx.createImageData(w, h);
+          const cp = cutImg.data;
+
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              const idx = y * w + x;
+              const p4 = idx * 4;
+              if (!onArr[idx]) {
+                px[p4 + 3] = 0;
+                cp[p4 + 3] = 0;
+                continue;
+              }
+              cp[p4] = 255; cp[p4 + 1] = 255; cp[p4 + 2] = 255; cp[p4 + 3] = 255;
+              const isEdge =
+                x === 0 || x === w - 1 || y === 0 || y === h - 1 ||
+                !onArr[idx - 1] || !onArr[idx + 1] || !onArr[idx - w] || !onArr[idx + w] ||
+                (x > 1 && !onArr[idx - 2]) || (x < w - 2 && !onArr[idx + 2]) ||
+                (y > 1 && !onArr[idx - 2 * w]) || (y < h - 2 && !onArr[idx + 2 * w]);
+              px[p4] = r; px[p4 + 1] = g; px[p4 + 2] = b;
+              px[p4 + 3] = isEdge ? 240 : 48;
+            }
+          }
+          ctx.putImageData(data, 0, 0);
+          cutCtx.putImageData(cutImg, 0, 0);
+          resolve({ overlay: c, cutout });
+        };
+        img.src = "data:image/png;base64," + b64;
+      });
+    }
+
+    function clientToSegImageCoords(clientX, clientY) {
+      const rect = $("segCanvasWrap").getBoundingClientRect();
+      const w = segImgW || $("rasterPreview").naturalWidth || 1;
+      const h = segImgH || $("rasterPreview").naturalHeight || 1;
+      let sx = 0, sy = 0, sw = w, sh = h;
+      if (segPreviewMode === "cropped" && segLayers[activeLayerIdx] && segLayers[activeLayerIdx].bbox) {
+        const [x0, y0, x1, y1] = segLayers[activeLayerIdx].bbox;
+        const pad = 16;
+        sx = Math.max(0, x0 - pad);
+        sy = Math.max(0, y0 - pad);
+        sw = Math.min(w - sx, (x1 - x0) + pad * 2);
+        sh = Math.min(h - sy, (y1 - y0) + pad * 2);
+      }
+      const x = Math.max(0, Math.min(w - 1, Math.round(sx + ((clientX - rect.left) / rect.width) * sw)));
+      const y = Math.max(0, Math.min(h - 1, Math.round(sy + ((clientY - rect.top) / rect.height) * sh)));
+      return { x, y };
+    }
+
+    function buildVisibleCutoutCanvas(w, h) {
+      const visible = segLayers.filter((l) => l.visible && l.maskCanvas);
+      const off = document.createElement("canvas");
+      off.width = w; off.height = h;
+      if (!visible.length) return off;
+      const octx = off.getContext("2d");
+      for (const l of visible) {
+        octx.drawImage(l.maskCanvas.cutout, 0, 0, w, h);
+      }
+      octx.globalCompositeOperation = "source-in";
+      octx.drawImage($("rasterPreview"), 0, 0, w, h);
+      return off;
+    }
+
+    function renderSegCanvas() {
+      const canvas = $("segCanvas");
+      const img = $("rasterPreview");
+      const w = segImgW || img.naturalWidth || 1;
+      const h = segImgH || img.naturalHeight || 1;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, w, h);
+      if (!img.complete || !img.naturalWidth) return;
+
+      const visible = segLayers.filter((l) => l.visible && l.maskCanvas);
+
+      if (segPreviewMode === "blank") {
+        if (visible.length > 0) {
+          ctx.drawImage(buildVisibleCutoutCanvas(w, h), 0, 0, w, h);
+        } else {
+          ctx.fillStyle = "rgba(255,255,255,0.45)";
+          ctx.font = `600 ${Math.max(16, Math.round(w * 0.024))}px Inter, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.fillText("No masked layers visible yet", w / 2, h / 2);
+        }
+      } else if (segPreviewMode === "cropped") {
+        const active = segLayers[activeLayerIdx];
+        const cutout = buildVisibleCutoutCanvas(w, h);
+        if (active && active.bbox) {
+          const [x0, y0, x1, y1] = active.bbox;
+          const pad = 16;
+          const sx = Math.max(0, x0 - pad);
+          const sy = Math.max(0, y0 - pad);
+          const sw = Math.max(1, Math.min(w - sx, (x1 - x0) + pad * 2));
+          const sh = Math.max(1, Math.min(h - sy, (y1 - y0) + pad * 2));
+          ctx.drawImage(cutout, sx, sy, sw, sh, 0, 0, w, h);
+        } else {
+          ctx.drawImage(cutout, 0, 0, w, h);
+        }
+      } else if (segPreviewMode === "split") {
+        const pct = Number($("segSplitRange").value) / 100;
+        const sx = Math.round(w * pct);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, 0, sx, h);
+        ctx.clip();
+        ctx.drawImage(img, 0, 0, w, h);
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(sx, 0, w - sx, h);
+        ctx.clip();
+        if (visible.length > 0) ctx.drawImage(buildVisibleCutoutCanvas(w, h), 0, 0, w, h);
+        ctx.restore();
+      } else {
+        ctx.drawImage(img, 0, 0, w, h);
+        if (visible.length > 0) {
+          const maskScrim = document.createElement("canvas");
+          maskScrim.width = w; maskScrim.height = h;
+          const mctx = maskScrim.getContext("2d");
+          mctx.fillStyle = "rgba(10, 8, 18, 0.56)";
+          mctx.fillRect(0, 0, w, h);
+          mctx.globalCompositeOperation = "destination-out";
+          for (const l of visible) mctx.drawImage(l.maskCanvas.cutout, 0, 0, w, h);
+          ctx.drawImage(maskScrim, 0, 0, w, h);
+          for (const l of visible) ctx.drawImage(l.maskCanvas.overlay, 0, 0, w, h);
+        }
+      }
+
+      if (segPreviewMode === "overlay") {
+        const active = segLayers[activeLayerIdx];
+        if (active) {
+          const r = Math.max(4, Math.round(Math.max(w, h) * 0.007));
+          for (const pt of active.points) {
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, r, 0, Math.PI * 2);
+            ctx.fillStyle = pt.label === 1 ? "#50fa7b" : "#ff5555";
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "#120f18";
+            ctx.stroke();
+          }
+        }
+        if (segDragStart && segDragCur) {
+          const x = Math.min(segDragStart.x, segDragCur.x);
+          const y = Math.min(segDragStart.y, segDragCur.y);
+          const bw = Math.abs(segDragCur.x - segDragStart.x);
+          const bh = Math.abs(segDragCur.y - segDragStart.y);
+          ctx.save();
+          ctx.strokeStyle = "#8be9fd";
+          ctx.lineWidth = Math.max(2, Math.round(Math.max(w, h) * 0.003));
+          ctx.setLineDash([6, 4]);
+          ctx.strokeRect(x, y, bw, bh);
+          ctx.restore();
+        }
+      }
+    }
+
+    async function runSegmentPrompt() {
+      const layer = segLayers[activeLayerIdx];
+      if (!layer || (!layer.points.length && !layer.box)) return;
+      try {
+        const res = await withSessionRetry((sid) =>
+          fetch("/api/segment/prompt", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              session_id: sid,
+              points: layer.points,
+              box: layer.box,
+              threshold: Number($("segThreshold").value),
+              punch_bg: $("segPunchBg").checked,
+            }),
+          })
+        );
+        const data = await res.json();
+        if (!res.ok) {
+          $("segStatusBanner").textContent = data.detail || "Prompt failed";
+          return;
+        }
+        layer.maskB64 = data.mask_png_b64;
+        layer.areaPx = data.area_px;
+        layer.bbox = data.bbox;
+        layer.maskCanvas = await buildMaskRenderables(data.mask_png_b64, layer.color);
+        renderSegCanvas();
+      } catch (err) {
+        $("segStatusBanner").textContent = err.message;
+      }
+    }
+
+    async function runAutoSegment(autoTune = false) {
+      const btn = autoTune ? $("autoTuneSegBtn") : $("autoSegBtn");
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = autoTune ? "Tuning..." : "Segmenting...";
+      $("segStatusBanner").textContent = "Auto-segmenting into layers...";
+      try {
+        const res = await withSessionRetry((sid) =>
+          fetch("/api/segment/auto", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              session_id: sid,
+              detail: Number($("segDetail").value),
+              auto_tune: autoTune,
+              threshold: Number($("segThreshold").value),
+              punch_bg: $("segPunchBg").checked,
+            }),
+          })
+        );
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Auto-segment failed");
+        $("segDetail").value = String(data.detail);
+        $("segDetailVal").textContent = String(data.detail);
+
+        const nextLayers = [];
+        for (let i = 0; i < data.segments.length; i++) {
+          const s = data.segments[i];
+          const color = hslToHex((i * 137.508) % 360, 84, 62);
+          const maskCanvas = await buildMaskRenderables(s.mask_png_b64, color);
+          nextLayers.push({
+            id: s.id,
+            name: s.id,
+            color,
+            visible: true,
+            points: [],
+            box: null,
+            maskB64: s.mask_png_b64,
+            maskCanvas,
+            bbox: s.bbox,
+            areaPx: s.area_px,
+          });
+        }
+        segLayers = nextLayers;
+        activeLayerIdx = segLayers.length > 0 ? 0 : -1;
+        $("segStatusBanner").textContent = `Added ${segLayers.length} layers. Toggle visibility or send to SVGder.`;
+        renderLayerList();
+        renderSegCanvas();
+      } catch (err) {
+        $("segStatusBanner").textContent = err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    }
+
+    $("autoSegBtn").addEventListener("click", () => runAutoSegment(false));
+    $("autoTuneSegBtn").addEventListener("click", () => runAutoSegment(true));
+    $("segDetail").addEventListener("input", () => { $("segDetailVal").textContent = $("segDetail").value; });
+    $("segDetail").addEventListener("change", () => { if (segLayers.some((l) => l.maskB64)) runAutoSegment(false); });
+    $("segThreshold").addEventListener("input", () => {
+      $("segThreshVal").textContent = Number($("segThreshold").value).toFixed(2);
+      runSegmentPrompt();
+    });
+    $("segPunchBg").addEventListener("change", () => runSegmentPrompt());
+
+    $("sam3RunTextBtn").addEventListener("click", async () => {
+      const raw = $("sam3PromptInput").value;
+      const prompts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+      if (!prompts.length) return;
+      const btn = $("sam3RunTextBtn");
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Extracting...";
+      try {
+        const res = await withSessionRetry((sid) =>
+          fetch("/api/segment/text", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              session_id: sid,
+              prompts,
+              threshold: Number($("segThreshold").value),
+              punch_bg: $("segPunchBg").checked,
+            }),
+          })
+        );
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "SAM 3 text extraction failed");
+        const nextLayers = [];
+        for (let i = 0; i < data.layers.length; i++) {
+          const item = data.layers[i];
+          const color = LAYER_COLORS[i % LAYER_COLORS.length];
+          const maskCanvas = await buildMaskRenderables(item.mask_png_b64, color);
+          nextLayers.push({
+            id: item.id,
+            name: item.name,
+            color,
+            visible: true,
+            points: [],
+            box: null,
+            maskB64: item.mask_png_b64,
+            maskCanvas,
+            bbox: item.bbox,
+            areaPx: item.area_px,
+          });
+        }
+        segLayers = nextLayers;
+        activeLayerIdx = segLayers.length > 0 ? 0 : -1;
+        $("segStatusBanner").textContent = `Extracted ${segLayers.length} named layers via SAM 3.`;
+        renderLayerList();
+        renderSegCanvas();
+      } catch (err) {
+        $("segStatusBanner").textContent = err.message;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    });
+
+    const segCanvasEl = $("segCanvas");
+    segCanvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
+    segCanvasEl.addEventListener("pointerdown", (e) => {
+      if (activeLayerIdx < 0) addSegLayer();
+      const pt = clientToSegImageCoords(e.clientX, e.clientY);
+      if (e.button === 0) {
+        segPointerDown = { cx: e.clientX, cy: e.clientY, pt };
+        segDragStart = pt;
+        segDragCur = pt;
+        segCanvasEl.setPointerCapture(e.pointerId);
+        return;
+      }
+      const label = (e.button === 2 || e.altKey) ? 0 : 1;
+      segLayers[activeLayerIdx].points.push({ x: pt.x, y: pt.y, label });
+      renderSegCanvas();
+      runSegmentPrompt();
+    });
+    segCanvasEl.addEventListener("pointermove", (e) => {
+      if (!segDragStart || !segPointerDown) return;
+      const moved = Math.hypot(e.clientX - segPointerDown.cx, e.clientY - segPointerDown.cy);
+      if (moved < 6) return;
+      segDragCur = clientToSegImageCoords(e.clientX, e.clientY);
+      renderSegCanvas();
+    });
+    segCanvasEl.addEventListener("pointerup", (e) => {
+      if (!segDragStart || !segPointerDown) return;
+      const moved = Math.hypot(e.clientX - segPointerDown.cx, e.clientY - segPointerDown.cy);
+      const startPt = segPointerDown.pt;
+      const end = clientToSegImageCoords(e.clientX, e.clientY);
+      if (segCanvasEl.hasPointerCapture(e.pointerId)) segCanvasEl.releasePointerCapture(e.pointerId);
+      segDragStart = null;
+      segDragCur = null;
+      segPointerDown = null;
+
+      if (moved >= 6) {
+        const x0 = Math.min(startPt.x, end.x);
+        const y0 = Math.min(startPt.y, end.y);
+        const x1 = Math.max(startPt.x, end.x);
+        const y1 = Math.max(startPt.y, end.y);
+        if (x1 - x0 >= 4 && y1 - y0 >= 4 && segLayers[activeLayerIdx]) {
+          segLayers[activeLayerIdx].box = [x0, y0, x1, y1];
+          runSegmentPrompt();
+        } else {
+          renderSegCanvas();
+        }
+      } else {
+        const label = e.altKey ? 0 : 1;
+        segLayers[activeLayerIdx].points.push({ x: startPt.x, y: startPt.y, label });
+        renderSegCanvas();
+        runSegmentPrompt();
+      }
+    });
+
+    $("applyCombinedBtn").addEventListener("click", () => {
+      const visible = segLayers.filter((l) => l.visible && l.maskCanvas);
+      if (!visible.length) {
+        alert("Create or auto-segment at least one visible layer first.");
+        return;
+      }
+      const w = segImgW || $("rasterPreview").naturalWidth || 1;
+      const h = segImgH || $("rasterPreview").naturalHeight || 1;
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const ctx = c.getContext("2d");
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, w, h);
+      for (const l of visible) ctx.drawImage(l.maskCanvas.cutout, 0, 0, w, h);
+      activeCombinedMaskB64 = c.toDataURL("image/png").split(",")[1];
+      segModalOpen = false;
+      $("segModal").classList.add("hidden");
+      updateMaskBadge();
+      document.querySelector('.pill[data-view="split"]').click();
+      runVectorize(true);
+    });
+
+    $("applyPerLayerBtn").addEventListener("click", async () => {
+      const valid = segLayers.filter((l) => l.visible && l.maskB64);
+      if (!valid.length) {
+        alert("Create or auto-segment at least one visible layer first.");
+        return;
+      }
+      if (!MASK_AWARE_MODES.has(currentMode)) selectModeTab("gremlin");
+      const btn = $("applyPerLayerBtn");
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Vectorizing...";
+      try {
+        const payloadLayers = valid.map((l) => ({ id: l.id, name: l.name, mask_png_b64: l.maskB64 }));
+        const options = {
+          colors: Number($("colors").value),
+          tolerance: Number($("tolerance").value),
+          ink_on_top: $("inkOnTop").checked,
+          flood_color_tol: Number($("floodColorTol").value),
+          flood_edge_sens: Number($("floodEdgeSens").value),
+          flood_min_area: Number($("floodMinArea").value),
+          flood_max_stroke: Number($("floodMaxStroke").value),
+          flood_detect_strokes: $("floodDetectStrokes").checked,
+        };
+        const res = await withSessionRetry((sid) =>
+          fetch("/api/vectorize-layers", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              session_id: sid,
+              mode: MASK_AWARE_MODES.has(currentMode) ? currentMode : "gremlin",
+              include_remainder: $("includeRemainder").checked,
+              layers: payloadLayers,
+              options,
+            }),
+          })
+        );
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Layered vectorization failed.");
+        activeCombinedMaskB64 = null;
+        lastSvg = data.svg;
+        $("svgContainer").innerHTML = lastSvg;
+        $("downloadBtn").disabled = false;
+        $("copyViewBtn").disabled = false;
+        $("downloadViewBtn").disabled = false;
+        $("stEngine").textContent = `${data.stats.engine} (${data.stats.layers}L)`;
+        $("stTime").textContent = `${data.stats.elapsed_ms} ms`;
+        $("stElems").textContent = `${data.stats.paths} paths`;
+        $("stSize").textContent = `${(data.stats.bytes / 1024).toFixed(1)} KB`;
+        segModalOpen = false;
+        $("segModal").classList.add("hidden");
+        updateMaskBadge();
+        document.querySelector('.pill[data-view="split"]').click();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    });
+
+    $("downloadZipBtn").addEventListener("click", async () => {
+      const valid = segLayers.filter((l) => l.visible && l.maskB64);
+      if (!valid.length) {
+        alert("Create or auto-segment at least one visible layer first.");
+        return;
+      }
+      const btn = $("downloadZipBtn");
+      const prev = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "Packaging ZIP...";
+      try {
+        const payloadLayers = valid.map((l) => ({ id: l.id, name: l.name, mask_png_b64: l.maskB64 }));
+        const options = {
+          colors: Number($("colors").value),
+          tolerance: Number($("tolerance").value),
+          ink_on_top: $("inkOnTop").checked,
+          flood_color_tol: Number($("floodColorTol").value),
+          flood_edge_sens: Number($("floodEdgeSens").value),
+          flood_min_area: Number($("floodMinArea").value),
+          flood_max_stroke: Number($("floodMaxStroke").value),
+          flood_detect_strokes: $("floodDetectStrokes").checked,
+        };
+        const res = await withSessionRetry((sid) =>
+          fetch("/api/vectorize-layers-zip", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              session_id: sid,
+              mode: MASK_AWARE_MODES.has(currentMode) ? currentMode : "gremlin",
+              include_remainder: $("includeRemainder").checked,
+              layers: payloadLayers,
+              options,
+            }),
+          })
+        );
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || "ZIP export failed.");
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        const base = currentFile ? currentFile.name.replace(/\.[^.]+$/, "") : "Ramapillar";
+        a.download = `${base}_layers.zip`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prev;
+      }
+    });
+
+    // Show preloaded Ramapillar.jpeg without auto-vectorizing on initial load
+    document.querySelector('.pill[data-view="raster"]').click();
   </script>
 </body>
 </html>

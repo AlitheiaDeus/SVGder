@@ -152,8 +152,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--string-opacity", type=float, default=0.30, help="Thread opacity in stringart mode (default: 0.30).")
     parser.add_argument("--serve", action="store_true", help="Launch the interactive SVGder Studio web UI.")
     parser.add_argument("--port", type=int, default=8765, help="Port for --serve (default: 8765).")
+    parser.add_argument("--download-sam3", action="store_true", help="Download SAM 3 ONNX weights (~3.5 GB) to local cache.")
 
     args = parser.parse_args(argv)
+
+    if args.download_sam3:
+        from svgder.segmenter import download_sam3_models
+
+        download_sam3_models(verbose=True)
+        print("SAM 3 ONNX weights ready.")
+        return 0
 
     if args.serve:
         from svgder.server import run_server

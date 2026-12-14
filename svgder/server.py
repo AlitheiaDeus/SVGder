@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import base64
+import io
+import json
 from pathlib import Path
 import time
+import zipfile
 
 import cv2
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 import numpy as np
 import uvicorn
@@ -19,6 +22,8 @@ from svgder.engines.floodfill import FloodFillOptions, preview_floodfill, vector
 from svgder.engines.gremlin import GremlinOptions, preview_gremlin, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
 from svgder.engines.stringart import StringArtOptions, vectorize_stringart
+from svgder.layers import LayerSpec, SUPPORTED_LAYER_MODES, vectorize_layers
+from svgder.segmenter import get_session_store, is_sam_available
 
 STATIC_DIR = Path(__file__).parent / "static"
 WORKSPACE_ROOT = Path.cwd()
@@ -105,6 +110,7 @@ async def api_vectorize(
     string_color: str = Form(default="color"),
     string_crop: str = Form(default="rect"),
     string_opacity: float = Form(default=0.30),
+    mask_png_b64: str = Form(default=""),
 ) -> JSONResponse:
     if file is not None:
         raw = await file.read()
@@ -117,6 +123,22 @@ async def api_vectorize(
     else:
         raise HTTPException(status_code=400, detail="Provide an image file or set use_sample=true.")
 
+    fg_mask_bool: np.ndarray | None = None
+    work_img = img
+    if mask_png_b64.strip():
+        raw_mask = base64.b64decode(mask_png_b64.strip())
+        arr = np.frombuffer(raw_mask, dtype=np.uint8)
+        decoded = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+        if decoded is None:
+            raise HTTPException(status_code=400, detail="Invalid mask_png_b64.")
+        h, w = img.shape[:2]
+        if decoded.shape != (h, w):
+            decoded = cv2.resize(decoded, (w, h), interpolation=cv2.INTER_NEAREST)
+        fg_mask_bool = decoded > 0
+        if mode not in ("gremlin", "floodfill"):
+            work_img = np.full_like(img, 255)
+            work_img[fg_mask_bool] = img[fg_mask_bool]
+
     t0 = time.perf_counter()
     if mode == "gremlin":
         svg, stats = vectorize_gremlin(
@@ -124,13 +146,14 @@ async def api_vectorize(
             GremlinOptions(
                 colors=max(2, min(48, colors)),
                 tolerance=max(0.2, min(5.0, tolerance)),
-                background=background,  # type: ignore[arg-type]
+                background="transparent" if fg_mask_bool is not None else background,  # type: ignore[arg-type]
                 ink_on_top=ink_on_top,
             ),
+            fg_mask=fg_mask_bool,
         )
     elif mode == "canny":
         svg, stats = vectorize_canny(
-            img,
+            work_img,
             CannyOptions(
                 sigma=max(0.05, min(0.9, sigma)),
                 tolerance=max(0.2, min(5.0, tolerance)),
@@ -140,7 +163,7 @@ async def api_vectorize(
         )
     elif mode == "blobs":
         svg, stats = vectorize_blobs(
-            img,
+            work_img,
             BlobOptions(
                 n_blobs=max(20, min(600, n_blobs)),
                 soft_gaussian=soft_gaussian,
@@ -148,7 +171,7 @@ async def api_vectorize(
         )
     elif mode == "lowpoly":
         svg, stats = vectorize_lowpoly(
-            img,
+            work_img,
             LowPolyOptions(
                 points=max(80, min(3000, poly_points)),
                 wireframe=wireframe,
@@ -165,10 +188,11 @@ async def api_vectorize(
                 max_stroke_width=max(2.0, min(30.0, flood_max_stroke)),
                 detect_strokes=flood_detect_strokes,
             ),
+            fg_mask=fg_mask_bool,
         )
     elif mode == "stringart":
         svg, stats = vectorize_stringart(
-            img,
+            work_img,
             StringArtOptions(
                 lines=max(50, min(5000, string_lines)),
                 pins=max(36, min(1080, string_pins)),
@@ -184,6 +208,139 @@ async def api_vectorize(
     stats["elapsed_ms"] = round((time.perf_counter() - t0) * 1000)
     stats["bytes"] = len(svg.encode("utf-8"))
     return JSONResponse({"svg": svg, "stats": stats})
+
+
+@app.post("/api/segment/auto")
+def api_segment_auto(payload: dict = Body(...)) -> JSONResponse:
+    session_id = str(payload.get("session_id", ""))
+    detail = int(payload.get("detail", 5))
+    auto_tune = bool(payload.get("auto_tune", False))
+    threshold = float(payload.get("threshold", 0.25))
+    punch_bg = bool(payload.get("punch_bg", True))
+    if not session_id:
+        raise HTTPException(status_code=400, detail="Missing session_id.")
+
+    try:
+        chosen_detail, segs = get_session_store().auto_segment(
+            session_id,
+            detail=detail,
+            auto_tune=auto_tune,
+            threshold=threshold,
+            punch_bg=punch_bg,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    encoded = []
+    for s in segs:
+        ok, buf = cv2.imencode(".png", s["mask"])
+        if not ok:
+            continue
+        encoded.append({
+            "id": s["id"],
+            "mask_png_b64": base64.b64encode(buf.tobytes()).decode("ascii"),
+            "area_px": s["area_px"],
+            "bbox": s["bbox"],
+        })
+
+    return JSONResponse({"detail": chosen_detail, "segments": encoded})
+
+
+@app.post("/api/vectorize-layers-zip")
+def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
+    session_id = str(payload.get("session_id", ""))
+    mode = str(payload.get("mode", "gremlin"))
+    include_remainder = bool(payload.get("include_remainder", False))
+    raw_layers = payload.get("layers") or []
+    opts_in = payload.get("options") or {}
+
+    if mode not in SUPPORTED_LAYER_MODES:
+        raise HTTPException(status_code=400, detail=f"Unsupported layer mode: {mode}")
+    sess = get_session_store().get_session(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Segment session not found or expired.")
+
+    h, w = sess.orig_size
+    specs: list[LayerSpec] = []
+    for item in raw_layers:
+        b64 = item.get("mask_png_b64", "")
+        if not b64:
+            continue
+        arr = np.frombuffer(base64.b64decode(b64), dtype=np.uint8)
+        decoded = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+        if decoded is None:
+            continue
+        if decoded.shape != (h, w):
+            decoded = cv2.resize(decoded, (w, h), interpolation=cv2.INTER_NEAREST)
+        specs.append(LayerSpec(id=item.get("id"), name=str(item.get("name") or "layer"), mask=decoded > 0))
+
+    if not specs:
+        raise HTTPException(status_code=400, detail="Provide at least one non-empty layer mask.")
+
+    gremlin_opts = GremlinOptions(
+        colors=max(2, min(48, int(opts_in.get("colors", 24)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        background="transparent",
+        ink_on_top=bool(opts_in.get("ink_on_top", True)),
+    )
+    flood_opts = FloodFillOptions(
+        color_tolerance=max(3.0, min(60.0, float(opts_in.get("flood_color_tol", 18.0)))),
+        edge_sensitivity=max(0.0, min(80.0, float(opts_in.get("flood_edge_sens", 28.0)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        min_area=max(4.0, min(500.0, float(opts_in.get("flood_min_area", 20.0)))),
+        max_stroke_width=max(2.0, min(30.0, float(opts_in.get("flood_max_stroke", 12.0)))),
+        detect_strokes=bool(opts_in.get("flood_detect_strokes", True)),
+    )
+
+    combined_svg, combined_stats = vectorize_layers(
+        sess.image_bgr,
+        specs,
+        mode=mode,
+        gremlin_options=gremlin_opts,
+        floodfill_options=flood_opts,
+        include_remainder=include_remainder,
+    )
+
+    zip_buf = io.BytesIO()
+    manifest_layers: list[dict] = []
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("combined.svg", combined_svg)
+        for spec in specs:
+            single_svg, single_stats = vectorize_layers(
+                sess.image_bgr,
+                [spec],
+                mode=mode,
+                gremlin_options=gremlin_opts,
+                floodfill_options=flood_opts,
+                include_remainder=False,
+            )
+            detail_info = single_stats["layer_details"][0] if single_stats.get("layer_details") else {"id": spec.name, "paths": 0}
+            fname = f"layers/{detail_info['id']}.svg"
+            zf.writestr(fname, single_svg)
+            ys, xs = np.where(spec.mask)
+            bbox = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1] if len(ys) else [0, 0, 0, 0]
+            manifest_layers.append({
+                "id": detail_info["id"],
+                "name": spec.name,
+                "file": fname,
+                "paths": detail_info["paths"],
+                "bbox": bbox,
+            })
+        zf.writestr("manifest.json", json.dumps({
+            "width": w,
+            "height": h,
+            "engine": mode,
+            "combined_file": "combined.svg",
+            "layers": manifest_layers,
+        }, indent=2))
+
+    return Response(
+        content=zip_buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="svgder_layers.zip"'},
+    )
 
 
 def _wrap_raster_preview_svg(bgr: np.ndarray, orig_w: int, orig_h: int) -> str:
@@ -427,6 +584,318 @@ async def api_autotune(
 
     elapsed_ms = round((time.perf_counter() - t0) * 1000)
     return JSONResponse({"mode": mode, "params": params, "elapsed_ms": elapsed_ms})
+
+
+@app.get("/api/segment/status")
+def api_segment_status() -> JSONResponse:
+    return JSONResponse(is_sam_available())
+
+
+@app.post("/api/segment/init")
+async def api_segment_init(
+    file: UploadFile | None = File(default=None),
+    use_sample: bool = Form(default=False),
+    backend: str = Form(default="cv"),
+) -> JSONResponse:
+    if file is not None:
+        raw = await file.read()
+        img = _decode_image_bytes(raw)
+    elif use_sample:
+        sample = WORKSPACE_ROOT / "Ramapillar.jpeg"
+        if not sample.exists():
+            raise HTTPException(status_code=404, detail="Ramapillar.jpeg not found.")
+        img = cv2.imread(str(sample), cv2.IMREAD_COLOR)
+    else:
+        raise HTTPException(status_code=400, detail="Provide an image file or set use_sample=true.")
+
+    try:
+        sess = get_session_store().init_session(img, backend=backend)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to initialize segmenter: {exc}") from exc
+
+    h, w = sess.orig_size
+    return JSONResponse({"session_id": sess.session_id, "backend": sess.backend, "width": w, "height": h})
+
+
+@app.post("/api/segment/text")
+def api_segment_text(payload: dict = Body(...)) -> JSONResponse:
+    session_id = str(payload.get("session_id", ""))
+    prompts = payload.get("prompts") or []
+    threshold = float(payload.get("threshold", 0.25))
+    punch_bg = bool(payload.get("punch_bg", True))
+    if not session_id:
+        raise HTTPException(status_code=400, detail="Missing session_id.")
+
+    try:
+        items = get_session_store().predict_text_layers(
+            session_id,
+            prompts=[str(p) for p in prompts],
+            threshold=threshold,
+            punch_bg=punch_bg,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    encoded = []
+    for item in items:
+        ok, buf = cv2.imencode(".png", item["mask"])
+        if not ok:
+            continue
+        encoded.append({
+            "id": item["id"],
+            "name": item["name"],
+            "mask_png_b64": base64.b64encode(buf.tobytes()).decode("ascii"),
+            "area_px": item["area_px"],
+            "bbox": item["bbox"],
+        })
+    return JSONResponse({"layers": encoded})
+
+
+@app.post("/api/segment/prompt")
+def api_segment_prompt(payload: dict = Body(...)) -> JSONResponse:
+    session_id = str(payload.get("session_id", ""))
+    points = payload.get("points") or []
+    box = payload.get("box")
+    threshold = float(payload.get("threshold", 0.25))
+    punch_bg = bool(payload.get("punch_bg", True))
+    if not session_id:
+        raise HTTPException(status_code=400, detail="Missing session_id.")
+
+    try:
+        mask = get_session_store().predict_mask(
+            session_id,
+            points=points,
+            box=box,
+            threshold=threshold,
+            punch_bg=punch_bg,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    ok, buf = cv2.imencode(".png", mask)
+    if not ok:
+        raise HTTPException(status_code=500, detail="Failed to encode mask PNG.")
+    ys, xs = np.where(mask > 0)
+    area_px = int(len(ys))
+    bbox = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1] if area_px > 0 else [0, 0, 0, 0]
+    return JSONResponse({
+        "mask_png_b64": base64.b64encode(buf.tobytes()).decode("ascii"),
+        "area_px": area_px,
+        "bbox": bbox,
+    })
+
+
+@app.post("/api/vectorize-layers")
+def api_vectorize_layers(payload: dict = Body(...)) -> JSONResponse:
+    session_id = str(payload.get("session_id", ""))
+    mode = str(payload.get("mode", "gremlin"))
+    include_remainder = bool(payload.get("include_remainder", False))
+    raw_layers = payload.get("layers") or []
+    opts_in = payload.get("options") or {}
+
+    if mode not in SUPPORTED_LAYER_MODES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Mode '{mode}' does not support masked layers. Use: {', '.join(SUPPORTED_LAYER_MODES)}",
+        )
+    sess = get_session_store().get_session(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Segment session not found or expired.")
+
+    h, w = sess.orig_size
+    specs: list[LayerSpec] = []
+    for item in raw_layers:
+        b64 = item.get("mask_png_b64", "")
+        if not b64:
+            continue
+        raw_bytes = base64.b64decode(b64)
+        arr = np.frombuffer(raw_bytes, dtype=np.uint8)
+        decoded = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+        if decoded is None:
+            raise HTTPException(status_code=400, detail=f"Invalid mask PNG for layer '{item.get('name', 'layer')}'.")
+        if decoded.shape != (h, w):
+            decoded = cv2.resize(decoded, (w, h), interpolation=cv2.INTER_NEAREST)
+        specs.append(LayerSpec(
+            id=item.get("id"),
+            name=str(item.get("name") or "layer"),
+            mask=decoded > 0,
+        ))
+
+    if not specs:
+        raise HTTPException(status_code=400, detail="Provide at least one non-empty layer mask.")
+
+    t0 = time.perf_counter()
+    gremlin_opts = GremlinOptions(
+        colors=max(2, min(48, int(opts_in.get("colors", 24)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        background="transparent",
+        ink_on_top=bool(opts_in.get("ink_on_top", True)),
+    )
+    flood_opts = FloodFillOptions(
+        color_tolerance=max(3.0, min(60.0, float(opts_in.get("flood_color_tol", 18.0)))),
+        edge_sensitivity=max(0.0, min(80.0, float(opts_in.get("flood_edge_sens", 28.0)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        min_area=max(4.0, min(500.0, float(opts_in.get("flood_min_area", 20.0)))),
+        max_stroke_width=max(2.0, min(30.0, float(opts_in.get("flood_max_stroke", 12.0)))),
+        detect_strokes=bool(opts_in.get("flood_detect_strokes", True)),
+    )
+
+    svg, stats = vectorize_layers(
+        sess.image_bgr,
+        specs,
+        mode=mode,
+        gremlin_options=gremlin_opts,
+        floodfill_options=flood_opts,
+        include_remainder=include_remainder,
+    )
+    stats["elapsed_ms"] = round((time.perf_counter() - t0) * 1000)
+    stats["bytes"] = len(svg.encode("utf-8"))
+    return JSONResponse({"svg": svg, "stats": stats})
+
+
+@app.post("/api/segment/auto")
+def api_segment_auto(payload: dict = Body(...)) -> JSONResponse:
+    session_id = str(payload.get("session_id", ""))
+    detail = int(payload.get("detail", 5))
+    auto_tune = bool(payload.get("auto_tune", False))
+    threshold = float(payload.get("threshold", 0.25))
+    punch_bg = bool(payload.get("punch_bg", True))
+    if not session_id:
+        raise HTTPException(status_code=400, detail="Missing session_id.")
+
+    try:
+        chosen_detail, segs = get_session_store().auto_segment(
+            session_id,
+            detail=detail,
+            auto_tune=auto_tune,
+            threshold=threshold,
+            punch_bg=punch_bg,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    encoded = []
+    for s in segs:
+        ok, buf = cv2.imencode(".png", s["mask"])
+        if not ok:
+            continue
+        encoded.append({
+            "id": s["id"],
+            "mask_png_b64": base64.b64encode(buf.tobytes()).decode("ascii"),
+            "area_px": s["area_px"],
+            "bbox": s["bbox"],
+        })
+
+    return JSONResponse({"detail": chosen_detail, "segments": encoded})
+
+
+@app.post("/api/vectorize-layers-zip")
+def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
+    session_id = str(payload.get("session_id", ""))
+    mode = str(payload.get("mode", "gremlin"))
+    include_remainder = bool(payload.get("include_remainder", False))
+    raw_layers = payload.get("layers") or []
+    opts_in = payload.get("options") or {}
+
+    if mode not in SUPPORTED_LAYER_MODES:
+        raise HTTPException(status_code=400, detail=f"Unsupported layer mode: {mode}")
+    sess = get_session_store().get_session(session_id)
+    if sess is None:
+        raise HTTPException(status_code=404, detail="Segment session not found or expired.")
+
+    h, w = sess.orig_size
+    specs: list[LayerSpec] = []
+    for item in raw_layers:
+        b64 = item.get("mask_png_b64", "")
+        if not b64:
+            continue
+        arr = np.frombuffer(base64.b64decode(b64), dtype=np.uint8)
+        decoded = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+        if decoded is None:
+            continue
+        if decoded.shape != (h, w):
+            decoded = cv2.resize(decoded, (w, h), interpolation=cv2.INTER_NEAREST)
+        specs.append(LayerSpec(id=item.get("id"), name=str(item.get("name") or "layer"), mask=decoded > 0))
+
+    if not specs:
+        raise HTTPException(status_code=400, detail="Provide at least one non-empty layer mask.")
+
+    gremlin_opts = GremlinOptions(
+        colors=max(2, min(48, int(opts_in.get("colors", 24)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        background="transparent",
+        ink_on_top=bool(opts_in.get("ink_on_top", True)),
+    )
+    flood_opts = FloodFillOptions(
+        color_tolerance=max(3.0, min(60.0, float(opts_in.get("flood_color_tol", 18.0)))),
+        edge_sensitivity=max(0.0, min(80.0, float(opts_in.get("flood_edge_sens", 28.0)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        min_area=max(4.0, min(500.0, float(opts_in.get("flood_min_area", 20.0)))),
+        max_stroke_width=max(2.0, min(30.0, float(opts_in.get("flood_max_stroke", 12.0)))),
+        detect_strokes=bool(opts_in.get("flood_detect_strokes", True)),
+    )
+
+    combined_svg, combined_stats = vectorize_layers(
+        sess.image_bgr,
+        specs,
+        mode=mode,
+        gremlin_options=gremlin_opts,
+        floodfill_options=flood_opts,
+        include_remainder=include_remainder,
+    )
+
+    zip_buf = io.BytesIO()
+    manifest_layers: list[dict] = []
+    with zipfile.ZipFile(zip_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("combined.svg", combined_svg)
+        for spec in specs:
+            single_svg, single_stats = vectorize_layers(
+                sess.image_bgr,
+                [spec],
+                mode=mode,
+                gremlin_options=gremlin_opts,
+                floodfill_options=flood_opts,
+                include_remainder=False,
+            )
+            detail_info = single_stats["layer_details"][0] if single_stats.get("layer_details") else {"id": spec.name, "paths": 0}
+            fname = f"layers/{detail_info['id']}.svg"
+            zf.writestr(fname, single_svg)
+            ys, xs = np.where(spec.mask)
+            bbox = [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1] if len(ys) else [0, 0, 0, 0]
+            manifest_layers.append({
+                "id": detail_info["id"],
+                "name": spec.name,
+                "file": fname,
+                "paths": detail_info["paths"],
+                "bbox": bbox,
+            })
+        zf.writestr("manifest.json", json.dumps({
+            "width": w,
+            "height": h,
+            "engine": mode,
+            "combined_file": "combined.svg",
+            "layers": manifest_layers,
+        }, indent=2))
+
+    return Response(
+        content=zip_buf.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="svgder_layers.zip"'},
+    )
 
 
 def run_server(host: str = "127.0.0.1", port: int = 8765) -> None:

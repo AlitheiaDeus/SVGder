@@ -23,7 +23,12 @@ class FloodFillOptions:
     smooth_sigma: float = 0.65
 
 
-def _absorb_unclaimed_pixels(labels: np.ndarray, rgb: np.ndarray, max_passes: int = 24) -> np.ndarray:
+def _absorb_unclaimed_pixels(
+    labels: np.ndarray,
+    rgb: np.ndarray,
+    max_passes: int = 24,
+    fg_mask: np.ndarray | None = None,
+) -> np.ndarray:
     """Assign unclaimed fringe/noise pixels (label == 0) to nearest color-matching region."""
     if np.all(labels > 0) or not np.any(labels > 0):
         return labels
@@ -33,7 +38,7 @@ def _absorb_unclaimed_pixels(labels: np.ndarray, rgb: np.ndarray, max_passes: in
     rgb_f = rgb.astype(np.float32)
 
     for _ in range(max_passes):
-        zero_mask = out == 0
+        zero_mask = (out == 0) if fg_mask is None else ((out == 0) & fg_mask)
         if not np.any(zero_mask):
             break
         best_lbl = np.zeros((h, w), dtype=np.int32)
@@ -103,6 +108,7 @@ def _offset_svg_path(d: str, dx: int, dy: int) -> str:
 def _compute_floodfill_labels(
     bgr: np.ndarray,
     opts: FloodFillOptions,
+    fg_mask: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, int]:
     """Run bilateral smoothing, edge-barrier seeded flood-fill, and fringe absorption."""
     h, w = bgr.shape[:2]
@@ -121,6 +127,12 @@ def _compute_floodfill_labels(
     if opts.edge_sensitivity > 0:
         barriers = edge_mag > opts.edge_sensitivity
         work_mask[1:-1, 1:-1][barriers] = 1
+    fg_bool: np.ndarray | None = None
+    if fg_mask is not None:
+        fg_bool = np.asarray(fg_mask, dtype=bool)
+        if fg_bool.shape != (h, w):
+            raise ValueError(f"fg_mask shape {fg_bool.shape} does not match image {(h, w)}")
+        work_mask[1:-1, 1:-1][~fg_bool] = 1
 
     tol = max(2, int(round(opts.color_tolerance)))
     lo_up = (tol, tol, tol)
@@ -149,7 +161,7 @@ def _compute_floodfill_labels(
             region_id += 1
             label_map[ry : ry + rh, rx : rx + rw][filled] = region_id
 
-    label_map = _absorb_unclaimed_pixels(label_map, rgb)
+    label_map = _absorb_unclaimed_pixels(label_map, rgb, fg_mask=fg_bool)
     return label_map, rgb, region_id
 
 
@@ -179,15 +191,23 @@ def preview_floodfill(
 def vectorize_floodfill(
     bgr: np.ndarray,
     opts: FloodFillOptions | None = None,
+    fg_mask: np.ndarray | None = None,
 ) -> tuple[str, dict]:
     """Vectorize an image by flood-masking, inflating/blocking out base shapes, and layering high-detail lassos on top."""
     if opts is None:
         opts = FloodFillOptions()
 
     h, w = bgr.shape[:2]
-    label_map, rgb, region_id = _compute_floodfill_labels(bgr, opts)
+    label_map, rgb, region_id = _compute_floodfill_labels(bgr, opts, fg_mask=fg_mask)
 
     if region_id == 0:
+        if fg_mask is not None:
+            svg = (
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '
+                f'width="{w}" height="{h}" shape-rendering="geometricPrecision">\n'
+                f"</svg>"
+            )
+            return svg, {"engine": "floodfill", "paths": 0, "fills": 0, "strokes": 0, "regions": 0}
         bg_hex = rgb_to_hex(np.median(rgb.reshape(-1, 3), axis=0))
         svg = (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" '

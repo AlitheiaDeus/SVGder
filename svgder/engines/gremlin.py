@@ -232,10 +232,31 @@ def preview_gremlin(
 def vectorize_gremlin(
     image_bgr: np.ndarray,
     options: GremlinOptions | None = None,
+    fg_mask: np.ndarray | None = None,
 ) -> tuple[str, dict]:
     """Convert an image into a clean, seam-free cubic Bezier SVG using the Gremlin pipeline."""
     opts = options or GremlinOptions()
     h, w = image_bgr.shape[:2]
+
+    if fg_mask is not None:
+        explicit_fg = np.asarray(fg_mask, dtype=bool)
+        if explicit_fg.shape != (h, w):
+            raise ValueError(f"fg_mask shape {explicit_fg.shape} does not match image {(h, w)}")
+        if not np.any(explicit_fg):
+            empty_svg = (
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">\n'
+                f"</svg>"
+            )
+            return empty_svg, {
+                "engine": "gremlin",
+                "width": w,
+                "height": h,
+                "colors": 0,
+                "paths": 0,
+                "background": "transparent",
+            }
+    else:
+        explicit_fg = None
 
     # 1. Edge-preserving smoothing to flatten JPEG artifacts & noisy shading while preserving ink
     smoothed = image_bgr.copy()
@@ -248,29 +269,33 @@ def vectorize_gremlin(
     lab = cv2.cvtColor(smoothed, cv2.COLOR_BGR2LAB)
 
     # 2. Background separation
-    bg_mask, bg_lab = _detect_background_mask(lab)
-    if opts.background == "transparent":
-        fg_mask = ~bg_mask
+    if explicit_fg is not None:
+        resolved_fg_mask = explicit_fg
         bg_hex = None
-    elif opts.background == "white":
-        fg_mask = ~bg_mask
-        bg_hex = "#ffffff"
-    else:  # auto
-        fg_mask = ~bg_mask
-        if bg_lab is not None and np.any(bg_mask):
-            orig_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
-            med_bg = np.median(orig_rgb[bg_mask], axis=0)
-            bg_hex = rgb_to_hex(med_bg)
-        else:
+    else:
+        bg_mask, bg_lab = _detect_background_mask(lab)
+        if opts.background == "transparent":
+            resolved_fg_mask = ~bg_mask
             bg_hex = None
+        elif opts.background == "white":
+            resolved_fg_mask = ~bg_mask
+            bg_hex = "#ffffff"
+        else:  # auto
+            resolved_fg_mask = ~bg_mask
+            if bg_lab is not None and np.any(bg_mask):
+                orig_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+                med_bg = np.median(orig_rgb[bg_mask], axis=0)
+                bg_hex = rgb_to_hex(med_bg)
+            else:
+                bg_hex = None
 
-    if not np.any(fg_mask):
-        fg_mask = np.ones((h, w), dtype=bool)
-        bg_hex = None
+        if not np.any(resolved_fg_mask):
+            resolved_fg_mask = np.ones((h, w), dtype=bool)
+            bg_hex = None
 
     # 3. Gradient-weighted CIE Lab quantization + palette merging
     label_map, palette_rgb, palette_l = _quantize_lab_foreground(
-        rgb, fg_mask, n_colors=opts.colors, min_delta_e=opts.min_delta_e
+        rgb, resolved_fg_mask, n_colors=opts.colors, min_delta_e=opts.min_delta_e
     )
 
     # 4. Clean up sub-min-area AA specks

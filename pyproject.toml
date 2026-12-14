@@ -17,6 +17,15 @@ dependencies = [
   "python-multipart>=0.0.9",
 ]
 
+[project.optional-dependencies]
+segment = [
+  "onnxruntime>=1.18",
+]
+sam3 = [
+  "onnxruntime>=1.18",
+  "tokenizers>=0.19",
+]
+
 [project.scripts]
 svgder = "svgder.cli:main"
 
