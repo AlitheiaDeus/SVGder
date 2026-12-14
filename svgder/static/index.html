@@ -22,7 +22,8 @@
       font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
       background: radial-gradient(circle at top right, #261838 0%, var(--bg) 55%);
       color: var(--text);
-      min-height: 100vh;
+      height: 100vh;
+      overflow: hidden;
       display: grid;
       grid-template-columns: 330px 1fr;
     }
@@ -33,7 +34,29 @@
       display: flex;
       flex-direction: column;
       gap: 16px;
+      min-height: 0;
       overflow-y: auto;
+      scrollbar-width: thin;
+      scrollbar-color: transparent transparent;
+    }
+    aside.is-scrolling {
+      scrollbar-color: rgba(169, 155, 189, 0.35) transparent;
+    }
+    aside::-webkit-scrollbar {
+      width: 5px;
+    }
+    aside::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    aside::-webkit-scrollbar-thumb {
+      background: transparent;
+      border-radius: 999px;
+    }
+    aside.is-scrolling::-webkit-scrollbar-thumb {
+      background: rgba(169, 155, 189, 0.35);
+    }
+    aside.is-scrolling::-webkit-scrollbar-thumb:hover {
+      background: var(--accent);
     }
     h1 {
       margin: 0;
@@ -144,6 +167,7 @@
       flex-direction: column;
       padding: 18px 22px;
       gap: 14px;
+      min-height: 0;
       overflow: hidden;
     }
     .toolbar {
@@ -181,7 +205,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      min-height: 520px;
+      min-height: 0;
     }
     .canvas-wrap {
       position: relative;
@@ -215,11 +239,52 @@
       position: absolute;
       top: 0;
       bottom: 0;
+      width: 20px;
+      transform: translateX(-50%);
+      cursor: ew-resize;
+      pointer-events: auto;
+      touch-action: none;
+      user-select: none;
+      z-index: 5;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .split-handle::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
       width: 2px;
+      transform: translateX(-50%);
       background: var(--accent);
       box-shadow: 0 0 10px var(--accent);
-      pointer-events: none;
-      z-index: 5;
+    }
+    .split-handle::after {
+      content: "⋮";
+      position: relative;
+      width: 16px;
+      height: 28px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1.5px solid var(--accent);
+      color: var(--accent);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      line-height: 1;
+      opacity: 0;
+      transform: scale(0.9);
+      transition: opacity 0.15s ease, transform 0.12s ease, background 0.15s ease;
+    }
+    .split-handle:hover::after,
+    .split-handle.dragging::after {
+      opacity: 1;
+      transform: scale(1.06);
+      background: #231b30;
     }
     .hidden { display: none !important; }
   </style>
@@ -385,7 +450,7 @@
         <button class="pill" data-view="diff">Diff</button>
       </div>
       <div class="pill-row">
-        <label style="gap:8px">Split <input type="range" id="splitRange" min="0" max="100" value="50" style="width:110px" /></label>
+        <label style="gap:8px">Split <input type="range" id="splitRange" min="0" max="100" step="0.5" value="50" style="width:110px" /></label>
         <label style="gap:8px">Zoom <input type="range" id="zoomRange" min="1" max="6" step="0.25" value="1" style="width:100px" /> <span id="zoomVal">1x</span></label>
       </div>
     </div>
@@ -694,6 +759,56 @@
     });
 
     $("splitRange").addEventListener("input", updateSplit);
+
+    (() => {
+      const handle = $("splitHandle");
+      const wrap = $("canvasWrap");
+      let dragging = false;
+
+      function setSplitFromClientX(clientX) {
+        const rect = wrap.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        const pct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+        $("splitRange").value = String(Math.round(pct * 10) / 10);
+        updateSplit();
+      }
+
+      handle.addEventListener("pointerdown", (e) => {
+        if (currentView !== "split") return;
+        dragging = true;
+        handle.classList.add("dragging");
+        handle.setPointerCapture(e.pointerId);
+        setSplitFromClientX(e.clientX);
+        e.preventDefault();
+      });
+
+      handle.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        setSplitFromClientX(e.clientX);
+      });
+
+      function stopDrag(e) {
+        if (!dragging) return;
+        dragging = false;
+        handle.classList.remove("dragging");
+        if (handle.hasPointerCapture(e.pointerId)) {
+          handle.releasePointerCapture(e.pointerId);
+        }
+      }
+
+      handle.addEventListener("pointerup", stopDrag);
+      handle.addEventListener("pointercancel", stopDrag);
+    })();
+
+    (() => {
+      const sidebar = document.querySelector("aside");
+      let scrollTimer = null;
+      sidebar.addEventListener("scroll", () => {
+        sidebar.classList.add("is-scrolling");
+        clearTimeout(scrollTimer);
+        scrollTimer = setTimeout(() => sidebar.classList.remove("is-scrolling"), 800);
+      }, { passive: true });
+    })();
     $("zoomRange").addEventListener("input", () => {
       const z = $("zoomRange").value;
       $("zoomVal").textContent = `${z}x`;
