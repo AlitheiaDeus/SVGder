@@ -194,10 +194,17 @@ def test_cv_backend_prompt_box_and_auto_segment() -> None:
     assert m_box.shape == (160, 160)
     assert int(np.count_nonzero(m_box)) > 0
 
-    # Auto-segment
+    # Auto-segment & cache invalidation
     detail, segs = store.auto_segment(sess.session_id, auto_tune=True)
     assert 1 <= detail <= 10
     assert len(segs) >= 1
+    assert sess.last_auto_params is not None
+
+    # Changing threshold or punch_bg invalidates auto_candidates cache
+    store.auto_segment(sess.session_id, detail=7, threshold=0.25, punch_bg=True)
+    assert sess.auto_cache_key == (0.25, True)
+    store.auto_segment(sess.session_id, detail=7, threshold=0.75, punch_bg=False)
+    assert sess.auto_cache_key == (0.75, False)
 
 
 if __name__ == "__main__":

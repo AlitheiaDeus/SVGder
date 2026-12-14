@@ -652,6 +652,8 @@
           <button class="pill" data-segview="split">Split</button>
         </div>
         <label id="segSplitWrap" class="hidden" style="gap:6px; font-size:0.78rem;">Split <input type="range" id="segSplitRange" min="0" max="100" step="0.5" value="50" style="width:90px" /></label>
+        <button class="icon-btn" id="copySegViewBtn" style="padding:5px 9px; font-size:0.76rem;">Copy View</button>
+        <button class="icon-btn" id="downloadSegViewBtn" style="padding:5px 9px; font-size:0.76rem;">Save View PNG</button>
         <button class="icon-btn" id="closeSegModalBtn" style="padding:5px 10px; font-size:0.82rem;">✕ Close</button>
       </div>
     </div>
@@ -1931,6 +1933,31 @@
       updateMaskBadge();
     });
 
+    $("copySegViewBtn").addEventListener("click", async () => {
+      const btn = $("copySegViewBtn");
+      const prev = btn.textContent;
+      try {
+        const blob = await new Promise((res, rej) => $("segCanvas").toBlob((b) => (b ? res(b) : rej(new Error("Encode failed"))), "image/png"));
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+        btn.textContent = "Copied!";
+        setTimeout(() => (btn.textContent = prev), 1200);
+      } catch (err) {
+        alert("Copy failed: " + err.message);
+      }
+    });
+
+    $("downloadSegViewBtn").addEventListener("click", async () => {
+      const blob = await new Promise((res) => $("segCanvas").toBlob(res, "image/png"));
+      if (!blob) return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const base = currentFile ? currentFile.name.replace(/\.[^.]+$/, "") : "Ramapillar";
+      a.download = `${base}_segment_${segPreviewMode}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
     window.addEventListener("resize", () => {
       if (segModalOpen) fitSegCanvas();
     });
@@ -2115,11 +2142,9 @@
               cp[p4] = 255; cp[p4 + 1] = 255; cp[p4 + 2] = 255; cp[p4 + 3] = 255;
               const isEdge =
                 x === 0 || x === w - 1 || y === 0 || y === h - 1 ||
-                !onArr[idx - 1] || !onArr[idx + 1] || !onArr[idx - w] || !onArr[idx + w] ||
-                (x > 1 && !onArr[idx - 2]) || (x < w - 2 && !onArr[idx + 2]) ||
-                (y > 1 && !onArr[idx - 2 * w]) || (y < h - 2 && !onArr[idx + 2 * w]);
+                !onArr[idx - 1] || !onArr[idx + 1] || !onArr[idx - w] || !onArr[idx + w];
               px[p4] = r; px[p4 + 1] = g; px[p4 + 2] = b;
-              px[p4 + 3] = isEdge ? 240 : 48;
+              px[p4 + 3] = isEdge ? 225 : 44;
             }
           }
           ctx.putImageData(data, 0, 0);
@@ -2282,6 +2307,17 @@
           $("segStatusBanner").textContent = data.detail || "Prompt failed";
           return;
         }
+        if (!data.area_px) {
+          layer.maskB64 = null;
+          layer.maskCanvas = null;
+          layer.bbox = null;
+          layer.areaPx = 0;
+          $("segStatusBanner").textContent = segBackend === "sam3"
+            ? "No mask matched — SAM 3 works best with Text Concepts or Drag-Box (use MobileSAM/CV for 1-click pins)."
+            : "No mask matched at that point — try dragging a box or adjusting tightness.";
+          renderSegCanvas();
+          return;
+        }
         layer.maskB64 = data.mask_png_b64;
         layer.areaPx = data.area_px;
         layer.bbox = data.bbox;
@@ -2316,6 +2352,13 @@
         if (!res.ok) throw new Error(data.detail || "Auto-segment failed");
         $("segDetail").value = String(data.detail);
         $("segDetailVal").textContent = String(data.detail);
+        if (data.threshold !== undefined) {
+          $("segThreshold").value = String(data.threshold);
+          $("segThreshVal").textContent = Number(data.threshold).toFixed(2);
+        }
+        if (data.punch_bg !== undefined) {
+          $("segPunchBg").checked = Boolean(data.punch_bg);
+        }
 
         const nextLayers = [];
         for (let i = 0; i < data.segments.length; i++) {
@@ -2354,9 +2397,20 @@
     $("segDetail").addEventListener("change", () => { if (segLayers.some((l) => l.maskB64)) runAutoSegment(false); });
     $("segThreshold").addEventListener("input", () => {
       $("segThreshVal").textContent = Number($("segThreshold").value).toFixed(2);
-      runSegmentPrompt();
+      const active = segLayers[activeLayerIdx];
+      if (active && (active.points.length || active.box)) runSegmentPrompt();
     });
-    $("segPunchBg").addEventListener("change", () => runSegmentPrompt());
+    $("segThreshold").addEventListener("change", () => {
+      const active = segLayers[activeLayerIdx];
+      if ((!active || (!active.points.length && !active.box)) && segLayers.some((l) => l.maskB64)) {
+        runAutoSegment(false);
+      }
+    });
+    $("segPunchBg").addEventListener("change", () => {
+      const active = segLayers[activeLayerIdx];
+      if (active && (active.points.length || active.box)) runSegmentPrompt();
+      else if (segLayers.some((l) => l.maskB64)) runAutoSegment(false);
+    });
 
     $("sam3RunTextBtn").addEventListener("click", async () => {
       const raw = $("sam3PromptInput").value;

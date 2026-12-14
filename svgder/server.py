@@ -245,7 +245,18 @@ def api_segment_auto(payload: dict = Body(...)) -> JSONResponse:
             "bbox": s["bbox"],
         })
 
-    return JSONResponse({"detail": chosen_detail, "segments": encoded})
+    sess = get_session_store().get_session(session_id)
+    tuned_d, tuned_thresh, tuned_bg = (
+        sess.last_auto_params
+        if (sess is not None and sess.last_auto_params is not None)
+        else (chosen_detail, threshold, punch_bg)
+    )
+    return JSONResponse({
+        "detail": tuned_d,
+        "threshold": tuned_thresh,
+        "punch_bg": tuned_bg,
+        "segments": encoded,
+    })
 
 
 @app.post("/api/vectorize-layers-zip")
@@ -800,7 +811,18 @@ def api_segment_auto(payload: dict = Body(...)) -> JSONResponse:
             "bbox": s["bbox"],
         })
 
-    return JSONResponse({"detail": chosen_detail, "segments": encoded})
+    sess = get_session_store().get_session(session_id)
+    tuned_d, tuned_thresh, tuned_bg = (
+        sess.last_auto_params
+        if (sess is not None and sess.last_auto_params is not None)
+        else (chosen_detail, threshold, punch_bg)
+    )
+    return JSONResponse({
+        "detail": tuned_d,
+        "threshold": tuned_thresh,
+        "punch_bg": tuned_bg,
+        "segments": encoded,
+    })
 
 
 @app.post("/api/vectorize-layers-zip")
