@@ -971,13 +971,19 @@
     function updateSplit() {
       const pct = Number($("splitRange").value);
       const svgLayer = $("svgContainer");
+      const rasterLayer = document.querySelector(".layer-raster");
       const wrap = $("canvasWrap");
       const handle = $("splitHandle");
+      const checkerboard = "repeating-conic-gradient(#e5e7eb 0% 25%, #ffffff 0% 50%) 0 0 / 16px 16px";
       svgLayer.style.mixBlendMode = "normal";
+      rasterLayer.style.opacity = "1";
+      rasterLayer.style.clipPath = "inset(0 0 0 0)";
       wrap.style.background = "white";
       if (currentView === "svg") {
+        rasterLayer.style.opacity = "0";
         svgLayer.style.clipPath = "inset(0 0 0 0)";
         svgLayer.style.opacity = "1";
+        wrap.style.background = checkerboard;
         handle.classList.add("hidden");
       } else if (currentView === "raster") {
         svgLayer.style.opacity = "0";
@@ -991,6 +997,8 @@
       } else {
         svgLayer.style.opacity = "1";
         svgLayer.style.clipPath = `inset(0 0 0 ${pct}%)`;
+        rasterLayer.style.clipPath = `inset(0 ${100 - pct}% 0 0)`;
+        wrap.style.background = checkerboard;
         handle.classList.remove("hidden");
         handle.style.left = `${pct}%`;
       }
@@ -1517,6 +1525,7 @@
       const fd = new FormData();
       if (currentFile) fd.append("file", currentFile);
       else fd.append("use_sample", "true");
+      if (activeCombinedMaskB64) fd.append("mask_png_b64", activeCombinedMaskB64);
       fd.append("mode", currentMode);
       fd.append("colors", $("colors").value);
       fd.append("tolerance", $("tolerance").value);
