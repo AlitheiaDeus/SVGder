@@ -32,6 +32,31 @@ yoloe = [
   "onnxruntime>=1.18",
   "ultralytics>=8.3",
 ]
+unlimited-svg = [
+  "torch>=2.6",
+  "torchvision>=0.21",
+  "transformers>=4.46.3,<4.48",
+  "accelerate>=1.0",
+  "safetensors>=0.4",
+  "huggingface-hub>=0.26",
+  "einops>=0.8",
+  "addict>=2.4",
+  "easydict>=1.13",
+  "bitsandbytes>=0.45; sys_platform == 'win32' or sys_platform == 'linux'",
+]
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cu130", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
+torchvision = [
+  { index = "pytorch-cu130", marker = "sys_platform == 'win32' or sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 
 [project.scripts]
 svgder = "svgder.cli:main"

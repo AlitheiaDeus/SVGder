@@ -207,6 +207,9 @@ def preview_gremlin(
     fg_mask = ~bg_mask
     if opts.background == "white":
         bg_rgb = np.array([255, 255, 255], dtype=np.uint8)
+    elif opts.background.startswith("#") and len(opts.background) == 7:
+        h_val = opts.background.lstrip("#")
+        bg_rgb = np.array([int(h_val[0:2], 16), int(h_val[2:4], 16), int(h_val[4:6], 16)], dtype=np.uint8)
     elif opts.background == "auto" and bg_lab is not None and np.any(bg_mask):
         orig_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
         bg_rgb = np.clip(np.round(np.median(orig_rgb[bg_mask], axis=0)), 0, 255).astype(np.uint8)
@@ -280,6 +283,9 @@ def vectorize_gremlin(
         elif opts.background == "white":
             resolved_fg_mask = ~bg_mask
             bg_hex = "#ffffff"
+        elif opts.background.startswith("#"):
+            resolved_fg_mask = ~bg_mask
+            bg_hex = opts.background
         else:  # auto
             resolved_fg_mask = ~bg_mask
             if bg_lab is not None and np.any(bg_mask):
@@ -298,8 +304,8 @@ def vectorize_gremlin(
         rgb, resolved_fg_mask, n_colors=opts.colors, min_delta_e=opts.min_delta_e
     )
 
-    # 4. Clean up sub-min-area AA specks
-    label_map = _absorb_tiny_specks(label_map, min_area=max(4.0, opts.min_area * 0.8))
+    # 4. Clean up sub-min-area AA specks (must match component filter threshold below)
+    label_map = _absorb_tiny_specks(label_map, min_area=opts.min_area)
 
     # 5. Identify ink clusters (noticeably darker than median lightness)
     valid_l = palette_l[palette_l >= 0]
@@ -339,11 +345,7 @@ def vectorize_gremlin(
     colors_used: set[str] = set()
 
     for tier, _, lbl, (x, y, bw, bh), local in components:
-        # Remove current component from later_mask
-        sub_later = later_mask[y : y + bh, x : x + bw]
-        sub_later[local > 0] = 0
-
-        pad = 2
+        pad = 5
         px0 = max(0, x - pad)
         py0 = max(0, y - pad)
         px1 = min(w, x + bw + pad)
@@ -353,9 +355,10 @@ def vectorize_gremlin(
         padded_local = np.zeros((ph, pw), dtype=np.uint8)
         padded_local[y - py0 : y - py0 + bh, x - px0 : x - px0 + bw] = local
 
-        if opts.tuck_overlap and tier == 0:
-            dilated = cv2.dilate(padded_local, kernel, iterations=1)
-            later_patch = later_mask[py0:py1, px0:px1]
+        if opts.tuck_overlap:
+            dilated = cv2.dilate(padded_local, kernel, iterations=3)
+            later_patch = later_mask[py0:py1, px0:px1].copy()
+            later_patch[y - py0 : y - py0 + bh, x - px0 : x - px0 + bw][local > 0] = 0
             traced_mask = cv2.bitwise_or(padded_local, cv2.bitwise_and(dilated, later_patch))
         else:
             traced_mask = padded_local
@@ -369,7 +372,21 @@ def vectorize_gremlin(
             smooth_sigma=0.65,
         )
         if not paths:
+            # Thin 1px strokes/strands can erode below 0.5 under Gaussian smoothing; retry unsmoothed
+            paths = mask_to_svg_paths(
+                traced_mask,
+                tolerance=opts.tolerance,
+                corner_angle_deg=opts.corner_angle_deg,
+                min_area=1.0,
+                upscale=2,
+                smooth_sigma=0.0,
+            )
+        if not paths:
             continue
+
+        # Remove current component from later_mask only once we know paths were emitted
+        sub_later = later_mask[y : y + bh, x : x + bw]
+        sub_later[local > 0] = 0
 
         hex_color = rgb_to_hex(palette_rgb[lbl])
         colors_used.add(hex_color)

@@ -22,6 +22,11 @@ from svgder.engines.floodfill import FloodFillOptions, preview_floodfill, vector
 from svgder.engines.gremlin import GremlinOptions, preview_gremlin, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
 from svgder.engines.stringart import StringArtOptions, vectorize_stringart
+from svgder.engines.unlimited_svg import (
+    UnlimitedSVGOptions,
+    is_unlimited_svg_available,
+    vectorize_unlimited_svg,
+)
 from svgder.layers import LayerSpec, SUPPORTED_LAYER_MODES, vectorize_layers
 from svgder.segmenter import get_session_store, is_sam_available
 
@@ -110,6 +115,7 @@ async def api_vectorize(
     string_color: str = Form(default="color"),
     string_crop: str = Form(default="rect"),
     string_opacity: float = Form(default=0.30),
+    max_new_tokens: int = Form(default=8192),
     mask_png_b64: str = Form(default=""),
 ) -> JSONResponse:
     if file is not None:
@@ -202,6 +208,16 @@ async def api_vectorize(
                 line_opacity=max(0.05, min(1.0, string_opacity)),
             ),
         )
+    elif mode == "unlimited_svg":
+        try:
+            svg, stats = vectorize_unlimited_svg(
+                work_img,
+                UnlimitedSVGOptions(
+                    max_new_tokens=max(512, min(32768, max_new_tokens)),
+                ),
+            )
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported mode: {mode}")
 
@@ -524,16 +540,31 @@ async def api_autotune(
     t0 = time.perf_counter()
     params: dict = {}
 
+    # Estimate subject mask so large uniform backgrounds don't dilute metrics
+    from svgder.engines.gremlin import _detect_background_mask
+
+    small_lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
+    bg_mask, _ = _detect_background_mask(small_lab)
+    fg_mask = ~bg_mask
+    if float(np.mean(fg_mask)) < 0.05:
+        fg_mask = np.ones(small.shape[:2], dtype=bool)
+
     if mode == "gremlin":
         best_loss = 1e9
         best_c = 24
-        for c in (8, 12, 16, 20, 26, 32):
+        scaled_min_area = max(2.0, 14.0 * (scale * scale))
+        for c in (12, 16, 20, 24, 28, 32):
             prev = preview_gremlin(
                 small,
-                GremlinOptions(colors=c, background=background, ink_on_top=ink_on_top),  # type: ignore[arg-type]
+                GremlinOptions(
+                    colors=c,
+                    min_area=scaled_min_area,
+                    background=background,  # type: ignore[arg-type]
+                    ink_on_top=ink_on_top,
+                ),
             )
-            diff_pct = _norm_mae_pct(small, prev)
-            loss = diff_pct + 0.32 * c
+            diff_pct = _norm_mae_pct(small[fg_mask], prev[fg_mask]) if np.any(fg_mask) else _norm_mae_pct(small, prev)
+            loss = diff_pct + 0.02 * c
             if loss < best_loss:
                 best_loss = loss
                 best_c = c
@@ -547,9 +578,8 @@ async def api_autotune(
                 small,
                 FloodFillOptions(color_tolerance=float(tol_v), edge_sensitivity=float(edge_v), min_area=scaled_area),
             )
-            diff_pct = _norm_mae_pct(small, prev)
-            # Penalize overly tight tolerance that creates too many micro-regions
-            loss = diff_pct + max(0.0, (24.0 - tol_v) * 0.25)
+            diff_pct = _norm_mae_pct(small[fg_mask], prev[fg_mask]) if np.any(fg_mask) else _norm_mae_pct(small, prev)
+            loss = diff_pct + max(0.0, (20.0 - tol_v) * 0.05)
             if loss < best_loss:
                 best_loss = loss
                 best_pair = (tol_v, edge_v, 20)
@@ -560,35 +590,37 @@ async def api_autotune(
         }
     elif mode == "canny":
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        med = float(np.median(gray))
+        med = float(np.median(gray[fg_mask]))
         best_sig = 0.33
         best_dist = 1e9
         for sig in (0.18, 0.27, 0.33, 0.45, 0.58):
             lo = int(max(0, (1.0 - sig) * med))
             hi = int(min(255, (1.0 + sig) * med))
             edges = cv2.Canny(gray, lo, hi)
-            density = float(np.mean(edges > 0))
-            dist = abs(density - 0.065)
+            density = float(np.mean(edges[fg_mask] > 0))
+            dist = abs(density - 0.085)
             if dist < best_dist:
                 best_dist = dist
                 best_sig = sig
         params = {"sigma": best_sig}
     elif mode == "lowpoly":
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        lap_var = float(cv2.Laplacian(gray, cv2.CV_32F).var())
-        pts = int(np.clip(350 + lap_var * 0.65, 350, 1800))
+        lap = cv2.Laplacian(gray, cv2.CV_32F)
+        lap_var = float(np.var(lap[fg_mask]))
+        pts = int(np.clip(350 + lap_var * 0.55, 350, 1800))
         pts = int(round(pts / 50.0) * 50)
         params = {"poly_points": pts}
     elif mode == "blobs":
-        lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
-        color_std = float(np.mean(np.std(lab, axis=(0, 1))))
+        lab = small_lab.astype(np.float32)
+        color_std = float(np.mean(np.std(lab[fg_mask], axis=0)))
         nb = int(np.clip(80 + color_std * 6.0, 100, 380))
         nb = int(round(nb / 20.0) * 20)
         params = {"n_blobs": nb}
     elif mode == "stringart":
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        lap_var = float(cv2.Laplacian(gray, cv2.CV_32F).var())
-        slines = int(np.clip(800 + lap_var * 0.5, 800, 2200))
+        lap = cv2.Laplacian(gray, cv2.CV_32F)
+        lap_var = float(np.var(lap[fg_mask]))
+        slines = int(np.clip(800 + lap_var * 0.45, 800, 2200))
         slines = int(round(slines / 100.0) * 100)
         params = {"string_lines": slines, "string_ring_scale": 3.0}
     else:
@@ -601,6 +633,11 @@ async def api_autotune(
 @app.get("/api/segment/status")
 def api_segment_status() -> JSONResponse:
     return JSONResponse(is_sam_available())
+
+
+@app.get("/api/engines/status")
+def api_engines_status() -> JSONResponse:
+    return JSONResponse({"unlimited_svg": is_unlimited_svg_available()})
 
 
 @app.post("/api/segment/init")

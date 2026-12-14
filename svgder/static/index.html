@@ -458,7 +458,7 @@
   <aside>
     <div>
       <h1>SVGder Studio</h1>
-      <div class="subtitle">Gremlin · Canny · Blobs · Low-Poly · Floodfill · String Art</div>
+      <div class="subtitle">Gremlin · Canny · Blobs · Low-Poly · Floodfill · String Art · Unlimited SVG</div>
     </div>
 
     <div class="dropzone" id="dropzone">
@@ -475,6 +475,7 @@
       <button class="tab" data-mode="lowpoly">Low-Poly</button>
       <button class="tab" data-mode="floodfill">Floodfill</button>
       <button class="tab" data-mode="stringart">String Art</button>
+      <button class="tab" data-mode="unlimited_svg">Unlimited SVG</button>
     </div>
 
     <div class="control-group" id="gremlinControls">
@@ -487,6 +488,8 @@
           <option value="auto" selected>Auto</option>
           <option value="transparent">Transparent</option>
           <option value="white">White</option>
+          <option value="#ff00ff">Magenta</option>
+          <option value="#130f1a">Dark</option>
         </select>
       </label>
       <label><input type="checkbox" id="inkOnTop" checked /> Dark ink strokes on top</label>
@@ -553,6 +556,12 @@
       </label>
       <label>Thread Opacity <span id="stringOpacityVal">0.30</span></label>
       <input type="range" id="stringOpacity" min="0.05" max="0.70" step="0.05" value="0.30" />
+    </div>
+
+    <div class="control-group hidden" id="unlimitedSvgControls">
+      <label>Max New Tokens <span id="maxNewTokensVal">8192</span></label>
+      <input type="range" id="maxNewTokens" min="2048" max="32768" step="1024" value="8192" />
+      <div id="unlimitedSvgStatus" style="font-size:0.75rem; color:var(--muted); margin-top:6px;">Checking Unlimited SVG status...</div>
     </div>
 
     <div style="display:flex; gap:8px; align-items:center;">
@@ -753,6 +762,9 @@
       if (mode === "stringart") {
         return `${sig}|stringart|${$("stringLines").value}|${$("stringPins").value}|${$("stringRingScale").value}|${$("stringColor").value}|${$("stringCrop").value}|${$("stringOpacity").value}`;
       }
+      if (mode === "unlimited_svg") {
+        return `${sig}|unlimited_svg|${$("maxNewTokens").value}`;
+      }
       return `${sig}|${mode}`;
     }
 
@@ -795,6 +807,7 @@
       canny: "#f1fa8c",
       blobs: "#bd93f9",
       stringart: "#ffb86c",
+      unlimited_svg: "#ff5555",
     };
 
     function renderRadarChart(rows) {
@@ -994,12 +1007,34 @@
       $("lowpolyControls").classList.toggle("hidden", currentMode !== "lowpoly");
       $("floodSearchControls").classList.toggle("hidden", currentMode !== "floodfill");
       $("stringArtControls").classList.toggle("hidden", currentMode !== "stringart");
+      $("unlimitedSvgControls").classList.toggle("hidden", currentMode !== "unlimited_svg");
+    }
+
+    async function refreshUnlimitedSvgStatus() {
+      const el = $("unlimitedSvgStatus");
+      if (!el) return;
+      try {
+        const res = await fetch("/api/engines/status");
+        if (!res.ok) return;
+        const data = await res.json();
+        const st = data.unlimited_svg;
+        if (st) {
+          el.textContent = st.tooltip || (st.available ? "Ready" : "Unavailable");
+          el.style.color = st.available ? "#50fa7b" : "var(--muted)";
+        }
+      } catch (_) {}
     }
 
     document.querySelectorAll("#modeTabs .tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         selectModeTab(btn.dataset.mode);
-        runVectorize();
+        if (currentMode === "unlimited_svg") {
+          refreshUnlimitedSvgStatus();
+        }
+        const cacheKey = getModeCacheKey(currentMode);
+        if (svgCache.has(cacheKey)) {
+          applyVectorResult(svgCache.get(cacheKey), true);
+        }
       });
     });
 
@@ -1083,6 +1118,7 @@
     $("stringPins").addEventListener("input", (e) => ($("stringPinsVal").textContent = e.target.value));
     $("stringRingScale").addEventListener("input", (e) => ($("stringRingVal").textContent = parseFloat(e.target.value).toFixed(1)));
     $("stringOpacity").addEventListener("input", (e) => ($("stringOpacityVal").textContent = parseFloat(e.target.value).toFixed(2)));
+    $("maxNewTokens").addEventListener("input", (e) => ($("maxNewTokensVal").textContent = e.target.value));
 
     const dz = $("dropzone");
     dz.addEventListener("click", () => $("fileInput").click());
@@ -1184,8 +1220,11 @@
       $("downloadBtn").disabled = true;
       $("copyViewBtn").disabled = true;
       $("downloadViewBtn").disabled = true;
-      document.querySelector('.pill[data-view="raster"]').click();
+      updateSplit();
       renderImageTray();
+      if (currentMode !== "unlimited_svg") {
+        runPreview();
+      }
     }
 
     function addFiles(fileList) {
@@ -1293,7 +1332,11 @@
       $("stDiff").textContent = st.diff_pct !== undefined ? `${st.diff_pct.toFixed(1)}%` : "…";
       modeTradeoffs.set(modeForResult, st);
       renderTracker();
-      updateSplit();
+      if (currentView === "raster") {
+        document.querySelector('.pill[data-view="split"]').click();
+      } else {
+        updateSplit();
+      }
 
       if (st.diff_pct === undefined) {
         computeSvgDiffPct(data.svg).then((pct) => {
@@ -1345,6 +1388,7 @@
         fd.append("string_color", $("stringColor").value);
         fd.append("string_crop", $("stringCrop").value);
         fd.append("string_opacity", $("stringOpacity").value);
+        fd.append("max_new_tokens", $("maxNewTokens").value);
 
         const res = await fetch("/api/vectorize", { method: "POST", body: fd });
         const data = await res.json();
@@ -1511,13 +1555,18 @@
         $("stTime").textContent = `${data.elapsed_ms} ms`;
         $("stElems").textContent = "—";
         $("stSize").textContent = "raster";
-        updateSplit();
+        if (currentView === "raster") {
+          document.querySelector('.pill[data-view="split"]').click();
+        } else {
+          updateSplit();
+        }
       } catch (_) {
         // Ignore transient preview errors while scrubbing
       }
     }
 
     function schedulePreview() {
+      if (currentMode === "unlimited_svg") return;
       clearTimeout(previewTimer);
       previewTimer = setTimeout(runPreview, 120);
     }
@@ -2674,8 +2723,9 @@
       }
     });
 
-    // Show preloaded Ramapillar.jpeg without auto-vectorizing on initial load
-    document.querySelector('.pill[data-view="raster"]').click();
+    // Keep Split Compare as default and render fast preview on load
+    updateSplit();
+    runPreview();
   </script>
 </body>
 </html>

@@ -271,6 +271,53 @@ def test_segformer_and_yoloe_backends_status_and_pipeline():
     assert np.count_nonzero(clicked) > 0
 
 
+def test_unlimited_svg_status_and_mocked_engine():
+    import tempfile
+    from unittest import mock
+    import svgder.engines.unlimited_svg as usvg
+
+    with tempfile.TemporaryDirectory() as empty_dir, mock.patch.dict("os.environ", {"SVGDER_MODEL_DIR": empty_dir}):
+        status = usvg.is_unlimited_svg_available()
+        assert "available" in status
+        assert status["models_cached"] is False
+        assert status["available"] is False
+
+    class _FakeModel:
+        def generate(self, *args, **kwargs):
+            return None
+
+        def infer(self, tokenizer, prompt, image_file, output_path, **kwargs):
+            from pathlib import Path
+            from PIL import Image
+
+            with Image.open(image_file) as im:
+                assert im.size == (2048, 2048)
+            assert "<image>" in prompt
+            assert Path(output_path).is_dir()
+            return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048"><circle cx="1024" cy="1024" r="400" fill="#ff6fb5"/></svg>'
+
+    img = np.full((120, 240, 3), 255, dtype=np.uint8)
+    with mock.patch.object(usvg, "_get_model_and_tokenizer", return_value=(_FakeModel(), object(), "cpu")):
+        svg, stats = usvg.vectorize_unlimited_svg(img, usvg.UnlimitedSVGOptions(max_new_tokens=4096))
+
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg")
+    assert stats["engine"] == "unlimited_svg"
+    assert stats["paths"] == 1
+    assert root.attrib.get("width") == "240"
+    assert root.attrib.get("height") == "120"
+    vb = [float(x) for x in root.attrib["viewBox"].split()]
+    assert abs(vb[2] - 2048.0) < 1.0 and abs(vb[3] - 1024.0) < 1.0
+
+    # Verify truncated SVG repair closes open container tags and drops partial trailing tags
+    repaired = usvg._repair_truncated_svg(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs><g id="bg"><path d="M0 0'
+    )
+    assert repaired is not None
+    repaired_root = ET.fromstring(repaired)
+    assert repaired_root.tag.endswith("svg")
+
+
 if __name__ == "__main__":
     test_curve_fitting_valid_path()
     test_gremlin_engine_valid_svg()
@@ -285,4 +332,5 @@ if __name__ == "__main__":
     test_cv_backend_prompt_box_and_auto_segment()
     test_mobilesam_nonsquare_alignment()
     test_segformer_and_yoloe_backends_status_and_pipeline()
+    test_unlimited_svg_status_and_mocked_engine()
     print("All SVGder tests passed!")

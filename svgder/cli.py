@@ -14,6 +14,11 @@ from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
 from svgder.engines.stringart import StringArtOptions, vectorize_stringart
+from svgder.engines.unlimited_svg import (
+    UnlimitedSVGOptions,
+    download_unlimited_svg_model,
+    vectorize_unlimited_svg,
+)
 
 
 def convert_file(
@@ -40,6 +45,7 @@ def convert_file(
     string_color: str = "color",
     string_crop: str = "rect",
     string_opacity: float = 0.30,
+    unlimited_max_tokens: int = 8192,
 ) -> dict:
     img = cv2.imread(str(input_path), cv2.IMREAD_COLOR)
     if img is None:
@@ -104,6 +110,13 @@ def convert_file(
                 line_opacity=string_opacity,
             ),
         )
+    elif mode == "unlimited_svg":
+        svg, stats = vectorize_unlimited_svg(
+            img,
+            UnlimitedSVGOptions(
+                max_new_tokens=unlimited_max_tokens,
+            ),
+        )
     else:
         raise ValueError(f"Unknown mode: {mode}")
 
@@ -126,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "-m",
         "--mode",
-        choices=["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "all"],
+        choices=["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "unlimited_svg", "all"],
         default="gremlin",
         help="Vectorization engine (default: gremlin).",
     )
@@ -150,9 +163,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--string-color", choices=["color", "mono", "cmyk"], default="color", help="Color solver in stringart mode (default: color).")
     parser.add_argument("--string-crop", choices=["rect", "circle"], default="rect", help="Crop shape in stringart mode (default: rect).")
     parser.add_argument("--string-opacity", type=float, default=0.30, help="Thread opacity in stringart mode (default: 0.30).")
+    parser.add_argument("--max-new-tokens", type=int, default=8192, help="Max generated tokens in unlimited_svg mode (default: 8192).")
     parser.add_argument("--serve", action="store_true", help="Launch the interactive SVGder Studio web UI.")
     parser.add_argument("--port", type=int, default=8765, help="Port for --serve (default: 8765).")
     parser.add_argument("--download-sam3", action="store_true", help="Download SAM 3 ONNX weights (~3.5 GB) to local cache.")
+    parser.add_argument("--download-unlimited-svg", action="store_true", help="Download Unlimited SVG weights (~6 GB) to local cache.")
 
     args = parser.parse_args(argv)
 
@@ -161,6 +176,11 @@ def main(argv: list[str] | None = None) -> int:
 
         download_sam3_models(verbose=True)
         print("SAM 3 ONNX weights ready.")
+        return 0
+
+    if args.download_unlimited_svg:
+        download_unlimited_svg_model(verbose=True)
+        print("Unlimited SVG weights ready.")
         return 0
 
     if args.serve:
@@ -230,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         string_color=args.string_color,
         string_crop=args.string_crop,
         string_opacity=args.string_opacity,
+        unlimited_max_tokens=args.max_new_tokens,
     )
     print(f"[{args.mode}] -> {out} | {stats}")
     return 0

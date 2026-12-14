@@ -6,6 +6,7 @@ from svgder.engines.floodfill import vectorize_floodfill
 from svgder.engines.gremlin import vectorize_gremlin
 from svgder.engines.lowpoly import vectorize_lowpoly
 from svgder.engines.stringart import vectorize_stringart
+from svgder.engines.unlimited_svg import vectorize_unlimited_svg
 
 __all__ = [
     "vectorize_gremlin",
@@ -14,4 +15,5 @@ __all__ = [
     "vectorize_lowpoly",
     "vectorize_floodfill",
     "vectorize_stringart",
+    "vectorize_unlimited_svg",
 ]
