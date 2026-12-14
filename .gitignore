@@ -31,3 +31,6 @@ native/*/target/
 *.onnx
 *.onnx.data
 models/
+
+# --- Local Test Image Library ---
+test_library/
