@@ -232,6 +232,45 @@ def test_mobilesam_nonsquare_alignment() -> None:
     assert abs(x1 - 400) <= 10 and abs(y1 - 300) <= 10
 
 
+def test_segformer_and_yoloe_backends_status_and_pipeline():
+    from svgder.segmenter import SegmentSessionStore, get_backends_status
+
+    status = get_backends_status()
+    assert "segformer" in status and "yoloe" in status
+    for key in ("segformer", "yoloe"):
+        assert "available" in status[key]
+        assert "models_cached" in status[key]
+        assert "tooltip" in status[key]
+
+    # Verify SegFormer smooth bilinear logit + auto_segment + click pipeline via lightweight mock session
+    store = SegmentSessionStore(max_sessions=2)
+    img = np.full((120, 120, 3), 240, dtype=np.uint8)
+    img[20:60, 30:90] = (40, 80, 200)
+    img[60:100, 30:90] = (30, 140, 60)
+
+    class _FakeInput:
+        name = "pixel_values"
+
+    class _FakeSegFormer:
+        def get_inputs(self):
+            return [_FakeInput()]
+
+        def run(self, _out, _feed):
+            logits = np.full((1, 18, 30, 30), -5.0, dtype=np.float32)
+            logits[0, 0, :, :] = 1.0  # Background
+            logits[0, 4, 5:15, 7:22] = 5.0  # Upper-clothes
+            logits[0, 6, 15:25, 7:22] = 5.0  # Pants
+            return [logits]
+
+    store._sf_session = _FakeSegFormer()
+    sf_sess = store.init_session(img, backend="segformer")
+    _, sf_segs = store.auto_segment(sf_sess.session_id, detail=5, punch_bg=True)
+    sf_names = {s["name"] for s in sf_segs}
+    assert "Upper-clothes" in sf_names and "Pants" in sf_names
+    clicked = store.predict_mask(sf_sess.session_id, points=[{"x": 60, "y": 40, "label": 1}], punch_bg=True)
+    assert np.count_nonzero(clicked) > 0
+
+
 if __name__ == "__main__":
     test_curve_fitting_valid_path()
     test_gremlin_engine_valid_svg()
@@ -245,4 +284,5 @@ if __name__ == "__main__":
     test_segmenter_status_and_preprocess()
     test_cv_backend_prompt_box_and_auto_segment()
     test_mobilesam_nonsquare_alignment()
+    test_segformer_and_yoloe_backends_status_and_pipeline()
     print("All SVGder tests passed!")

@@ -240,6 +240,7 @@ def api_segment_auto(payload: dict = Body(...)) -> JSONResponse:
             continue
         encoded.append({
             "id": s["id"],
+            "name": s.get("name", s["id"]),
             "mask_png_b64": base64.b64encode(buf.tobytes()).decode("ascii"),
             "area_px": s["area_px"],
             "bbox": s["bbox"],
@@ -806,6 +807,7 @@ def api_segment_auto(payload: dict = Body(...)) -> JSONResponse:
             continue
         encoded.append({
             "id": s["id"],
+            "name": s.get("name", s["id"]),
             "mask_png_b64": base64.b64encode(buf.tobytes()).decode("ascii"),
             "area_px": s["area_px"],
             "bbox": s["bbox"],

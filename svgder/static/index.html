@@ -643,6 +643,8 @@
         <div class="pill-row" id="backendPills">
           <button class="backend-pill active" data-backend="cv" title="Built-in OpenCV (edge-barrier floodfill &amp; GrabCut)">CV (Default)</button>
           <button class="backend-pill" data-backend="mobilesam" title="Checking...">MobileSAM</button>
+          <button class="backend-pill" data-backend="segformer" title="Checking...">SegFormer</button>
+          <button class="backend-pill" data-backend="yoloe" title="Checking...">YOLOE</button>
           <button class="backend-pill" data-backend="sam3" title="Checking...">SAM 3</button>
         </div>
       </div>
@@ -661,8 +663,8 @@
     </div>
 
     <div id="sam3TextBar" class="hidden" style="display:flex; gap:8px; padding:8px 18px; background:#161120; border-bottom:1px solid var(--border); align-items:center;">
-      <span style="font-size:0.78rem; color:var(--accent2); font-weight:600;">SAM 3 Concepts:</span>
-      <input type="text" id="sam3PromptInput" placeholder="head, hair, shirt, axe, pants, boots" style="flex:1; background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:6px 10px; font-size:0.82rem;" />
+      <span id="textBarLabel" style="font-size:0.78rem; color:var(--accent2); font-weight:600;">Concepts:</span>
+      <input type="text" id="sam3PromptInput" placeholder="helmet, hat, jacket, shirt, pants, belt, glove, boots, backpack, necklace, axe" style="flex:1; background:var(--panel); border:1px solid var(--border); color:var(--text); border-radius:8px; padding:6px 10px; font-size:0.82rem;" />
       <button class="btn secondary" id="sam3RunTextBtn" style="padding:6px 12px; font-size:0.8rem;">Extract Layers</button>
     </div>
 
@@ -1862,7 +1864,8 @@
         document.querySelectorAll("#backendPills .backend-pill").forEach((p) => {
           p.classList.toggle("active", p.dataset.backend === segBackend);
         });
-        $("sam3TextBar").classList.toggle("hidden", segBackend !== "sam3");
+        $("sam3TextBar").classList.toggle("hidden", segBackend !== "sam3" && segBackend !== "yoloe");
+        $("textBarLabel").textContent = segBackend === "yoloe" ? "YOLOE Concepts:" : "SAM 3 Concepts:";
       } catch {
         $("segStatusBanner").textContent = "Could not reach /api/segment/status";
       }
@@ -1888,9 +1891,11 @@
       segSessionBackend = segBackend;
       segImgW = data.width;
       segImgH = data.height;
-      banner.textContent = segBackend === "sam3"
+      banner.textContent = (segBackend === "sam3" || segBackend === "yoloe")
         ? "Enter comma-separated concepts above, or click/drag on the image."
-        : "Click: +part · Drag: box · Right/Alt-click: -exclude";
+        : segBackend === "segformer"
+          ? "Click Auto-Segment for 18-class clothes/body parts, or click any part."
+          : "Click: +part · Drag: box · Right/Alt-click: -exclude";
       fitSegCanvas();
       return segSessionId;
     }
@@ -1971,7 +1976,8 @@
         document.querySelectorAll("#backendPills .backend-pill").forEach((p) => {
           p.classList.toggle("active", p === pill);
         });
-        $("sam3TextBar").classList.toggle("hidden", segBackend !== "sam3");
+        $("sam3TextBar").classList.toggle("hidden", segBackend !== "sam3" && segBackend !== "yoloe");
+        $("textBarLabel").textContent = segBackend === "yoloe" ? "YOLOE Concepts:" : "SAM 3 Concepts:";
         segSessionId = null;
         ensureSegSession().catch(() => {});
       });
@@ -2379,7 +2385,7 @@
           const maskCanvas = await buildMaskRenderables(s.mask_png_b64, color);
           nextLayers.push({
             id: s.id,
-            name: s.id,
+            name: s.name || s.id,
             color,
             visible: true,
             points: [],
@@ -2467,7 +2473,7 @@
         }
         segLayers = nextLayers;
         activeLayerIdx = segLayers.length > 0 ? 0 : -1;
-        $("segStatusBanner").textContent = `Extracted ${segLayers.length} named layers via SAM 3.`;
+        $("segStatusBanner").textContent = `Extracted ${segLayers.length} named layers via ${segBackend.toUpperCase()}.`;
         renderLayerList();
         renderSegCanvas();
       } catch (err) {

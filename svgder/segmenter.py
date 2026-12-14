@@ -1,4 +1,4 @@
-"""Multi-backend interactive segmenter: Traditional CV (default), MobileSAM (ONNX), and SAM 3 (ONNX)."""
+"""Multi-backend interactive segmenter: CV, MobileSAM, SAM 3, SegFormer, and YOLOE."""
 
 from __future__ import annotations
 
@@ -33,6 +33,23 @@ SAM3_URLS = {
     "tokenizer.json": "https://huggingface.co/openai/clip-vit-base-patch32/resolve/main/tokenizer.json",
 }
 
+SEGFORMER_URL = "https://huggingface.co/Xenova/segformer_b2_clothes/resolve/main/onnx/model.onnx"
+SEGFORMER_FILENAME = "segformer_b2_clothes.onnx"
+SEGFORMER_CLASSES = (
+    "Background", "Hat", "Hair", "Sunglasses", "Upper-clothes",
+    "Skirt", "Pants", "Dress", "Belt", "Left-shoe", "Right-shoe",
+    "Face", "Left-leg", "Right-leg", "Left-arm", "Right-arm", "Bag", "Scarf",
+)
+
+YOLOE_MODEL_NAME = "yoloe-26s-seg.pt"
+YOLOE_DEFAULT_PROMPTS = [
+    "helmet", "hat", "glasses", "goggles", "mask",
+    "jacket", "shirt", "vest", "coat", "pants", "belt",
+    "glove", "boots", "sneakers", "backpack", "bag",
+    "necklace", "watch", "axe", "knife", "rifle", "gun",
+    "shield", "pole", "wrench", "pad", "scarf",
+]
+
 _IMAGENET_MEAN = np.array([123.675, 116.28, 103.53], dtype=np.float32)
 _IMAGENET_STD = np.array([58.395, 57.12, 57.375], dtype=np.float32)
 
@@ -45,14 +62,17 @@ def get_model_cache_dir() -> Path:
 
 
 def get_backends_status() -> dict:
-    """Return availability and tooltip hints for CV, MobileSAM, and SAM 3."""
+    """Return availability and tooltip hints for CV, MobileSAM, SAM 3, SegFormer, and YOLOE."""
     has_ort = importlib.util.find_spec("onnxruntime") is not None
     has_tok = importlib.util.find_spec("tokenizers") is not None
+    has_ultralytics = importlib.util.find_spec("ultralytics") is not None
     cache_dir = get_model_cache_dir()
 
     ms_cached = (cache_dir / ENCODER_FILENAME).is_file() and (cache_dir / DECODER_FILENAME).is_file()
     sam3_dir = cache_dir / "sam3"
     sam3_cached = all((sam3_dir / fname).is_file() for fname in SAM3_URLS)
+    sf_cached = (cache_dir / "segformer" / SEGFORMER_FILENAME).is_file()
+    yoloe_cached = (cache_dir / "yoloe" / YOLOE_MODEL_NAME).is_file()
 
     return {
         "cv": {
@@ -83,6 +103,32 @@ def get_backends_status() -> dict:
                     "Run: python -m svgder --download-sam3 (~3.5 GB)"
                     if has_ort and has_tok
                     else "Requires: uv sync --extra sam3"
+                )
+            ),
+        },
+        "segformer": {
+            "available": has_ort,
+            "models_cached": sf_cached,
+            "tooltip": (
+                "Ready (18-class body & clothes parser)"
+                if has_ort and sf_cached
+                else (
+                    "SegFormer ONNX (~110 MB weights download on first use)"
+                    if has_ort
+                    else "Requires: uv sync --extra segformer"
+                )
+            ),
+        },
+        "yoloe": {
+            "available": has_ort and has_ultralytics,
+            "models_cached": yoloe_cached and ms_cached,
+            "tooltip": (
+                "Ready (YOLOE -> MobileSAM text + auto-parts)"
+                if has_ort and has_ultralytics and yoloe_cached and ms_cached
+                else (
+                    "YOLOE -> MobileSAM (~270 MB weights download on first use)"
+                    if has_ort and has_ultralytics
+                    else "Requires: uv sync --extra yoloe"
                 )
             ),
         },
@@ -138,6 +184,13 @@ def ensure_sam_models() -> tuple[Path, Path]:
     if not dec_path.is_file():
         _download_file(DECODER_URL, dec_path)
     return enc_path, dec_path
+
+
+def ensure_segformer_model() -> Path:
+    sf_path = get_model_cache_dir() / "segformer" / SEGFORMER_FILENAME
+    if not sf_path.is_file():
+        _download_file(SEGFORMER_URL, sf_path)
+    return sf_path
 
 
 def download_sam3_models(verbose: bool = True) -> dict[str, Path]:
@@ -219,10 +272,11 @@ class SegmentSession:
     auto_cache_key: tuple[float, bool] | None = None
     last_auto_params: tuple[int, float, bool] | None = None
     sam3_feats: dict[str, np.ndarray] | None = None
+    segformer_pred: np.ndarray | None = None
 
 
 class SegmentSessionStore:
-    """Thread-safe bounded LRU cache for CV, MobileSAM, and SAM 3 sessions."""
+    """Thread-safe bounded LRU cache for CV, MobileSAM, SAM 3, SegFormer, and YOLOE sessions."""
 
     def __init__(self, max_sessions: int = 4) -> None:
         self._max_sessions = max_sessions
@@ -232,6 +286,8 @@ class SegmentSessionStore:
         self._ms_decoder = None
         self._sam3_sessions: dict[str, object] | None = None
         self._sam3_tokenizer = None
+        self._sf_session = None
+        self._yoloe_model = None
 
     def _get_mobilesam(self):
         if self._ms_encoder is not None and self._ms_decoder is not None:
@@ -265,45 +321,77 @@ class SegmentSessionStore:
         self._sam3_tokenizer = Tokenizer.from_file(str(paths["tokenizer.json"]))
         return self._sam3_sessions, self._sam3_tokenizer
 
+    def _get_segformer(self):
+        if self._sf_session is not None:
+            return self._sf_session
+        if importlib.util.find_spec("onnxruntime") is None:
+            raise RuntimeError("onnxruntime is not installed. Run: uv sync --extra segformer")
+        import onnxruntime as ort
+
+        sf_path = ensure_segformer_model()
+        self._sf_session = ort.InferenceSession(str(sf_path), providers=["CPUExecutionProvider"])
+        return self._sf_session
+
+    def _get_yoloe(self):
+        if self._yoloe_model is not None:
+            return self._yoloe_model
+        if importlib.util.find_spec("ultralytics") is None:
+            raise RuntimeError("ultralytics is not installed. Run: uv sync --extra yoloe")
+        yoloe_dir = get_model_cache_dir() / "yoloe"
+        yoloe_dir.mkdir(parents=True, exist_ok=True)
+        os.environ.setdefault("YOLO_CONFIG_DIR", str(yoloe_dir))
+        from ultralytics import YOLOE
+
+        model_path = yoloe_dir / YOLOE_MODEL_NAME
+        self._yoloe_model = YOLOE(str(model_path if model_path.is_file() else model_path))
+        return self._yoloe_model
+
+    def _encode_sam3(self, image_bgr: np.ndarray) -> dict[str, np.ndarray]:
+        sessions, _ = self._get_sam3()
+        enc = sessions["image_encoder"]
+        rgb_1008 = cv2.resize(
+            cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB),
+            (1008, 1008),
+            interpolation=cv2.INTER_LINEAR,
+        )
+        tensor = np.transpose(rgb_1008, (2, 0, 1)).astype(np.uint8)
+        outs = enc.run(None, {enc.get_inputs()[0].name: tensor})
+        return {meta.name: val for meta, val in zip(enc.get_outputs(), outs)}
+
+    def _encode_mobilesam(self, image_bgr: np.ndarray) -> tuple[np.ndarray, float]:
+        encoder, _ = self._get_mobilesam()
+        h, w = image_bgr.shape[:2]
+        scale = 1024.0 / max(h, w)
+        enc_input = encoder.get_inputs()[0]
+        if len(enc_input.shape) == 3:
+            # Acly/MobileSAM 3D encoder expects 1024x1024 top-left padded raw RGB float32
+            new_w = max(1, int(round(w * scale)))
+            new_h = max(1, int(round(h * scale)))
+            rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+            resized = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+            tensor = np.zeros((1024, 1024, 3), dtype=np.float32)
+            tensor[:new_h, :new_w, :] = resized
+        else:
+            tensor, _, scale = preprocess_for_encoder(image_bgr)
+        embedding = encoder.run(None, {enc_input.name: tensor})[0]
+        return embedding, scale
+
     def init_session(self, image_bgr: np.ndarray, backend: str = "cv") -> SegmentSession:
-        if backend not in ("cv", "mobilesam", "sam3"):
+        if backend not in ("cv", "mobilesam", "sam3", "segformer", "yoloe"):
             raise ValueError(f"Unsupported segmentation backend: {backend}")
 
         with self._lock:
             h, w = image_bgr.shape[:2]
             scale = 1024.0 / max(h, w)
             embedding = None
+            sam3_feats = None
 
-            if backend == "mobilesam":
-                encoder, _ = self._get_mobilesam()
-                enc_input = encoder.get_inputs()[0]
-                if len(enc_input.shape) == 3:
-                    # Acly/MobileSAM 3D encoder expects 1024x1024 top-left padded raw RGB float32
-                    new_w = max(1, int(round(w * scale)))
-                    new_h = max(1, int(round(h * scale)))
-                    rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
-                    resized = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
-                    tensor = np.zeros((1024, 1024, 3), dtype=np.float32)
-                    tensor[:new_h, :new_w, :] = resized
-                else:
-                    tensor, _, scale = preprocess_for_encoder(image_bgr)
-                embedding = encoder.run(None, {enc_input.name: tensor})[0]
+            if backend in ("mobilesam", "yoloe"):
+                embedding, scale = self._encode_mobilesam(image_bgr)
             elif backend == "sam3":
-                sessions, _ = self._get_sam3()
-                enc = sessions["image_encoder"]
-                rgb_1008 = cv2.resize(
-                    cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB),
-                    (1008, 1008),
-                    interpolation=cv2.INTER_LINEAR,
-                )
-                tensor = np.transpose(rgb_1008, (2, 0, 1)).astype(np.uint8)
-                outs = enc.run(None, {enc.get_inputs()[0].name: tensor})
-                sam3_feats = {meta.name: val for meta, val in zip(enc.get_outputs(), outs)}
-            else:
-                sam3_feats = None
-
-            if backend != "sam3":
-                sam3_feats = None
+                sam3_feats = self._encode_sam3(image_bgr)
+            elif backend == "segformer":
+                self._get_segformer()
 
             sid = uuid.uuid4().hex[:12]
             sess = SegmentSession(
@@ -462,6 +550,9 @@ class SegmentSessionStore:
         if sess.backend == "cv":
             return self._predict_cv(sess, points, box, punch_bg=punch_bg)
 
+        if sess.backend == "segformer":
+            return self._predict_segformer(sess, points, box, punch_bg=punch_bg)
+
         if sess.backend == "sam3":
             h, w = sess.orig_size
             orig_box = box
@@ -564,13 +655,15 @@ class SegmentSessionStore:
         prompt_text: str,
         box: list[float] | None = None,
         score_thresh: float = 0.35,
+        feats: dict[str, np.ndarray] | None = None,
+        orig_size: tuple[int, int] | None = None,
     ) -> np.ndarray:
         with self._lock:
             sessions, tokenizer = self._get_sam3()
             lang_enc = sessions["language_encoder"]
             decoder = sessions["decoder"]
 
-        h, w = sess.orig_size
+        h, w = orig_size if orig_size is not None else sess.orig_size
         enc = tokenizer.encode(prompt_text)
         ids = list(enc.ids[:32])
         if len(ids) < 32:
@@ -607,8 +700,9 @@ class SegmentSessionStore:
             "box_labels": box_labels,
             "box_masks": box_masks,
         }
-        if sess.sam3_feats:
-            dec_feed.update(sess.sam3_feats)
+        use_feats = feats if feats is not None else sess.sam3_feats
+        if use_feats:
+            dec_feed.update(use_feats)
         dec_feed.update(lang_map)
 
         valid_names = {inp.name for inp in decoder.get_inputs()}
@@ -629,6 +723,189 @@ class SegmentSessionStore:
                 binary |= np.asarray(m, dtype=bool)
         return binary
 
+    def _run_segformer_crop(self, crop_bgr: np.ndarray) -> np.ndarray:
+        """Run SegFormer-B2-Clothes on a crop, bilinearly upscaling float32 logits before argmax."""
+        with self._lock:
+            sf_sess = self._get_segformer()
+        ch, cw = crop_bgr.shape[:2]
+        rgb = cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB)
+        inp = cv2.resize(rgb, (512, 512), interpolation=cv2.INTER_LINEAR).astype(np.float32) / 255.0
+        mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+        std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+        inp = ((inp - mean) / std).transpose(2, 0, 1)[None, ...]
+        logits = sf_sess.run(None, {sf_sess.get_inputs()[0].name: inp})[0][0]
+        up = np.stack(
+            [cv2.resize(logits[c], (cw, ch), interpolation=cv2.INTER_LINEAR) for c in range(logits.shape[0])],
+            axis=0,
+        )
+        return np.argmax(up, axis=0).astype(np.uint8)
+
+    def _get_fg_islands(self, sess: SegmentSession, min_ratio: float = 0.01) -> list[tuple[int, int, int, int]]:
+        """Return reading-order (x0, y0, x1, y1) boxes for multi-character/object sheets."""
+        if sess.bg_mask is None:
+            return []
+        h, w = sess.orig_size
+        fg_u8 = (~sess.bg_mask).astype(np.uint8)
+        num_cc, _, stats, centroids = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
+        min_area = max(64, int(h * w * min_ratio))
+        max_area = int(h * w * 0.55)
+        islands: list[tuple[int, int, tuple[int, int, int, int]]] = []
+        for cid in range(1, num_cc):
+            area = int(stats[cid, cv2.CC_STAT_AREA])
+            if area < min_area or area > max_area:
+                continue
+            x = int(stats[cid, cv2.CC_STAT_LEFT])
+            y = int(stats[cid, cv2.CC_STAT_TOP])
+            bw = int(stats[cid, cv2.CC_STAT_WIDTH])
+            bh = int(stats[cid, cv2.CC_STAT_HEIGHT])
+            cx, cy = centroids[cid]
+            islands.append((int(cy // max(1, h // 4)), int(cx), (x, y, x + bw, y + bh)))
+        if len(islands) <= 1:
+            return []
+        islands.sort(key=lambda it: (it[0], it[1]))
+        return [it[2] for it in islands]
+
+    def _get_segformer_pred(self, sess: SegmentSession) -> np.ndarray:
+        if sess.segformer_pred is not None:
+            return sess.segformer_pred
+        h, w = sess.orig_size
+        islands = self._get_fg_islands(sess, min_ratio=0.01)
+        if islands:
+            pred = np.zeros((h, w), dtype=np.uint8)
+            pad = 24
+            for x0, y0, x1, y1 in islands:
+                cx0, cy0 = max(0, x0 - pad), max(0, y0 - pad)
+                cx1, cy1 = min(w, x1 + pad), min(h, y1 + pad)
+                crop_pred = self._run_segformer_crop(sess.image_bgr[cy0:cy1, cx0:cx1])
+                sub = pred[cy0:cy1, cx0:cx1]
+                pred[cy0:cy1, cx0:cx1] = np.where(crop_pred > 0, crop_pred, sub)
+        else:
+            pred = self._run_segformer_crop(sess.image_bgr)
+        sess.segformer_pred = pred
+        return pred
+
+    def _predict_segformer(
+        self,
+        sess: SegmentSession,
+        points: list[dict] | None,
+        box: list[float] | None,
+        punch_bg: bool = True,
+    ) -> np.ndarray:
+        h, w = sess.orig_size
+        pred = self._get_segformer_pred(sess)
+        binary = np.zeros((h, w), dtype=bool)
+        if box is not None and len(box) == 4:
+            x0, y0, x1, y1 = [int(round(v)) for v in box]
+            bx0, bx1 = max(0, min(x0, x1)), min(w, max(x0, x1))
+            by0, by1 = max(0, min(y0, y1)), min(h, max(y0, y1))
+            sub = pred[by0:by1, bx0:bx1]
+            cids, counts = np.unique(sub[sub > 0], return_counts=True)
+            if len(cids) > 0:
+                best_cid = int(cids[int(np.argmax(counts))])
+                binary[by0:by1, bx0:bx1] = sub == best_cid
+        for pt in points or []:
+            px = int(np.clip(pt["x"], 0, w - 1))
+            py = int(np.clip(pt["y"], 0, h - 1))
+            cid = int(pred[py, px])
+            if cid <= 0:
+                continue
+            if int(pt.get("label", 1)) == 1:
+                binary |= pred == cid
+            else:
+                binary &= pred != cid
+        if punch_bg and sess.bg_mask is not None:
+            binary &= ~sess.bg_mask
+        return binary.astype(np.uint8) * 255
+
+    def _yoloe_predict_boxes(
+        self,
+        sess: SegmentSession,
+        prompts: list[str],
+        conf: float = 0.12,
+    ) -> list[dict]:
+        """Run YOLOE text-prompted detection (per-island on sheets) and return box+seed proposals."""
+        clean_prompts = [p.strip() for p in prompts if p.strip()]
+        if not clean_prompts:
+            return []
+        with self._lock:
+            model = self._get_yoloe()
+            model.set_classes(clean_prompts)
+
+        h, w = sess.orig_size
+        islands = self._get_fg_islands(sess, min_ratio=0.01)
+        regions = (
+            [(max(0, x0 - 24), max(0, y0 - 24), min(w, x1 + 24), min(h, y1 + 24)) for x0, y0, x1, y1 in islands]
+            if islands
+            else [(0, 0, w, h)]
+        )
+
+        proposals: list[dict] = []
+        for idx_r, (cx0, cy0, cx1, cy1) in enumerate(regions, start=1):
+            crop = sess.image_bgr[cy0:cy1, cx0:cx1]
+            ch, cw = crop.shape[:2]
+            with self._lock:
+                res = model.predict(crop, conf=conf, verbose=False)[0]
+            if res.boxes is None or res.masks is None:
+                continue
+            boxes = res.boxes.xyxy.cpu().tolist()
+            clss = res.boxes.cls.int().cpu().tolist()
+            confs = res.boxes.conf.cpu().tolist()
+            masks = res.masks.data.cpu().numpy()
+            for box, cid, score, m_raw in zip(boxes, clss, confs, masks):
+                lbl = clean_prompts[cid] if cid < len(clean_prompts) else str(cid)
+                m = cv2.resize(m_raw.astype(np.float32), (cw, ch), interpolation=cv2.INTER_LINEAR) > 0.5
+                ys_m, xs_m = np.where(m)
+                pt = (
+                    {"x": int(xs_m[len(xs_m) // 2]) + cx0, "y": int(ys_m[len(ys_m) // 2]) + cy0, "label": 1}
+                    if len(xs_m)
+                    else {"x": int((box[0] + box[2]) * 0.5) + cx0, "y": int((box[1] + box[3]) * 0.5) + cy0, "label": 1}
+                )
+                gbox = [float(box[0] + cx0), float(box[1] + cy0), float(box[2] + cx0), float(box[3] + cy0)]
+                proposals.append({"label": lbl, "conf": float(score), "box": gbox, "pt": pt, "region": idx_r})
+
+        proposals.sort(key=lambda it: it["conf"], reverse=True)
+        return proposals
+
+    def _refine_yoloe_proposals(
+        self,
+        sess: SegmentSession,
+        proposals: list[dict],
+        punch_bg: bool = True,
+    ) -> list[dict]:
+        """Refine YOLOE proposals into crisp masks using MobileSAM box+point prompts."""
+        results: list[dict] = []
+        seen_masks: list[np.ndarray] = []
+        for idx, item in enumerate(proposals, start=1):
+            m_u8 = self.predict_mask(
+                sess.session_id,
+                points=[item["pt"]],
+                box=item["box"],
+                threshold=0.0,
+                punch_bg=punch_bg,
+            )
+            m = m_u8 > 0
+            area = int(np.count_nonzero(m))
+            if area < 24:
+                continue
+            dup = False
+            for prev in seen_masks:
+                inter = int(np.count_nonzero(m & prev))
+                if inter > 0 and inter / max(1, int(np.count_nonzero(m | prev))) > 0.80:
+                    dup = True
+                    break
+            if dup:
+                continue
+            seen_masks.append(m)
+            ys_idx, xs_idx = np.where(m)
+            results.append({
+                "id": f"yoloe-{len(results) + 1}",
+                "name": item["label"],
+                "mask": m_u8,
+                "area_px": area,
+                "bbox": [int(xs_idx.min()), int(ys_idx.min()), int(xs_idx.max()) + 1, int(ys_idx.max()) + 1],
+            })
+        return results
+
     def predict_text_layers(
         self,
         session_id: str,
@@ -636,26 +913,62 @@ class SegmentSessionStore:
         threshold: float = 0.25,
         punch_bg: bool = True,
     ) -> list[dict]:
-        """Run SAM 3 text-prompted concept segmentation for each phrase."""
+        """Run SAM 3 or YOLOE -> MobileSAM text-prompted concept segmentation."""
         sess = self.get_session(session_id)
         if sess is None:
             raise KeyError(f"Segment session not found or expired: {session_id}")
+        if sess.backend == "yoloe":
+            conf = max(0.05, min(0.60, 0.12 + (float(threshold) - 0.25) * 0.25))
+            proposals = self._yoloe_predict_boxes(sess, prompts, conf=conf)
+            return self._refine_yoloe_proposals(sess, proposals, punch_bg=punch_bg)
         if sess.backend != "sam3":
-            raise ValueError("Text-prompted layers require the SAM 3 backend.")
+            raise ValueError("Text-prompted layers require the SAM 3 or YOLOE backend.")
 
         h, w = sess.orig_size
         score_thresh = max(0.1, min(0.8, 0.35 + float(threshold) * 0.1))
+        clean_prompts = [p.strip() for p in prompts if p.strip()]
+        if not clean_prompts:
+            return []
+
+        islands = self._get_fg_islands(sess, min_ratio=0.01)
+        if islands:
+            region_data: list[tuple[tuple[int, int, int, int], dict[str, np.ndarray], tuple[int, int]]] = []
+            for x0, y0, x1, y1 in islands:
+                cx0, cy0 = max(0, x0 - 24), max(0, y0 - 24)
+                cx1, cy1 = min(w, x1 + 24), min(h, y1 + 24)
+                crop = sess.image_bgr[cy0:cy1, cx0:cx1]
+                with self._lock:
+                    c_feats = self._encode_sam3(crop)
+                region_data.append(((cx0, cy0, cx1, cy1), c_feats, crop.shape[:2]))
+        else:
+            region_data = [((0, 0, w, h), sess.sam3_feats or {}, (h, w))]
+
         results: list[dict] = []
-        for idx, phrase in enumerate(prompts, start=1):
-            clean = phrase.strip()
-            if not clean:
-                continue
-            binary = self._run_sam3_decode(sess, prompt_text=clean, box=None, score_thresh=score_thresh)
+        seen_masks: list[np.ndarray] = []
+        for idx, clean in enumerate(clean_prompts, start=1):
+            binary = np.zeros((h, w), dtype=bool)
+            for (cx0, cy0, cx1, cy1), r_feats, r_size in region_data:
+                sub = self._run_sam3_decode(
+                    sess,
+                    prompt_text=clean,
+                    box=None,
+                    score_thresh=score_thresh,
+                    feats=r_feats,
+                    orig_size=r_size,
+                )
+                binary[cy0:cy1, cx0:cx1] |= sub
             if punch_bg and sess.bg_mask is not None:
                 binary &= ~sess.bg_mask
             area = int(np.count_nonzero(binary))
             if area == 0:
                 continue
+            if any(
+                (inter := int(np.count_nonzero(binary & prev))) > 0
+                and inter / max(1, int(np.count_nonzero(binary | prev))) > 0.90
+                for prev in seen_masks
+            ):
+                continue
+            seen_masks.append(binary)
             ys_idx, xs_idx = np.where(binary)
             results.append({
                 "id": f"sam3-{idx}",
@@ -832,6 +1145,11 @@ class SegmentSessionStore:
             sess.auto_cache_key = cache_key
             return candidates
 
+        if sess.backend == "sam3":
+            sess.auto_candidates = []
+            sess.auto_cache_key = cache_key
+            return []
+
         xs = np.linspace(w * 0.04, w * 0.96, grid_size)
         ys = np.linspace(h * 0.04, h * 0.96, grid_size)
         covered = np.zeros((h, w), dtype=bool)
@@ -943,7 +1261,39 @@ class SegmentSessionStore:
         tuned_punch_bg = (sess.bg_mask is not None) if auto_tune else bool(punch_bg)
         tuned_threshold = (0.5 if tuned_punch_bg else 0.0) if auto_tune else float(threshold)
 
-        if sess.bg_mask is not None and tuned_punch_bg and (auto_tune or int(detail) <= 5):
+        if sess.backend == "segformer":
+            pred = self._get_segformer_pred(sess)
+            fg_mask = ~sess.bg_mask if (tuned_punch_bg and sess.bg_mask is not None) else None
+            d_clamped = 4 if auto_tune else max(1, min(10, int(detail)))
+            min_px = max(32, int(total_px * (0.004 * (0.72 ** (d_clamped - 1)))))
+            segs: list[dict] = []
+            for cid in range(1, len(SEGFORMER_CLASSES)):
+                m = pred == cid
+                if fg_mask is not None:
+                    m = m & fg_mask
+                area = int(np.count_nonzero(m))
+                if area < min_px:
+                    continue
+                ys_f, xs_f = np.where(m)
+                segs.append({
+                    "id": f"sf-{len(segs) + 1}",
+                    "name": SEGFORMER_CLASSES[cid],
+                    "mask": (m.astype(np.uint8) * 255),
+                    "area_px": area,
+                    "bbox": [int(xs_f.min()), int(ys_f.min()), int(xs_f.max()) + 1, int(ys_f.max()) + 1],
+                })
+            sess.last_auto_params = (d_clamped, tuned_threshold, tuned_punch_bg)
+            return d_clamped, segs
+
+        if sess.backend == "yoloe":
+            conf = 0.12 if auto_tune else max(0.05, min(0.60, 0.12 + (float(tuned_threshold) - 0.25) * 0.25))
+            proposals = self._yoloe_predict_boxes(sess, YOLOE_DEFAULT_PROMPTS, conf=conf)
+            segs = self._refine_yoloe_proposals(sess, proposals, punch_bg=tuned_punch_bg)
+            chosen_d = 5 if auto_tune else max(1, min(10, int(detail)))
+            sess.last_auto_params = (chosen_d, tuned_threshold, tuned_punch_bg)
+            return chosen_d, segs
+
+        if sess.backend != "sam3" and sess.bg_mask is not None and tuned_punch_bg and (auto_tune or int(detail) <= 5):
             fg_u8 = (~sess.bg_mask).astype(np.uint8)
             num_cc, cc_labels, stats, centroids = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
             min_island = max(64, int(total_px * 0.002))
