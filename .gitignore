@@ -19,6 +19,7 @@ venv/
 # --- Internal Scratchpads & Temp Files ---
 internal/
 scratch/
+AGENTS.md
 *.tmp
 *.bak
 .DS_Store

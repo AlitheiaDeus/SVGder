@@ -62,9 +62,18 @@ uv sync
 # Optional MobileSAM ONNX backend (~15 MB runtime + ~40 MB weights)
 uv sync --extra segment
 
+# Optional SegFormer-B2-Clothes ONNX backend (18-class body/clothes parser, ~110 MB weights)
+uv sync --extra segformer
+
+# Optional YOLOE -> MobileSAM backend (open-vocab text + auto-parts; pulls torch + ultralytics)
+uv sync --extra yoloe
+
 # Optional SAM 3 ONNX backend (text + point/box prompts; ~3.5 GB weights via CLI)
 uv sync --extra sam3
 python -m svgder --download-sam3
+
+# Combine multiple extras (uv sync removes omitted extras):
+uv sync --extra segment --extra sam3 --extra segformer --extra yoloe
 ```
 
 *(Requires Python 3.11+ with `numpy`, `opencv-python`, `pillow`, `fastapi`, `uvicorn`, `python-multipart`.)*
@@ -100,7 +109,7 @@ python -m svgder Ramapillar.jpeg -o Ramapillar_stringart.svg --mode stringart --
 
 ### Interactive SVGder Studio
 
-Launch the local web UI with multi-image upload & **clipboard paste (`Ctrl+V`)**, aspect-ratio-aware canvas sizing, **Segment & Layer Studio** (`CV` default, optional `MobileSAM` & `SAM 3` backends, `Overlay` / `Blank BG` / `Cropped` / `Split` previews, `Auto-Segment`, Combined Mask or Per-Layer `<g>` & `.ZIP` export), **Auto-Tune**, **Benchmark All** across all 6 engines, **Mode Tradeoffs** table & **Radar** chart, and draggable split-screen **Raster vs. SVG** comparison:
+Launch the local web UI with multi-image upload & **clipboard paste (`Ctrl+V`)**, aspect-ratio-aware canvas sizing, **Segment & Layer Studio** (`CV` default, optional `MobileSAM`, `SegFormer`, `YOLOE → MobileSAM`, & `SAM 3` backends, `Overlay` / `Blank BG` / `Cropped` / `Split` previews, `Auto-Segment`, Combined Mask or Per-Layer `<g>` & `.ZIP` export), **Auto-Tune**, **Benchmark All** across all 6 engines, **Mode Tradeoffs** table & **Radar** chart, and draggable split-screen **Raster vs. SVG** comparison:
 
 ```bash
 python -m svgder --serve --port 8765
