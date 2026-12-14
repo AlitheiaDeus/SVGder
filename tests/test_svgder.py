@@ -206,6 +206,31 @@ def test_cv_backend_prompt_box_and_auto_segment() -> None:
     store.auto_segment(sess.session_id, detail=7, threshold=0.75, punch_bg=False)
     assert sess.auto_cache_key == (0.75, False)
 
+    # Positive + negative clicks use GrabCut to isolate sub-parts cleanly
+    m_sub = store.predict_mask(
+        sess.session_id,
+        points=[{"x": 80, "y": 80, "label": 1}, {"x": 80, "y": 40, "label": 0}],
+    )
+    assert 0 < int(np.count_nonzero(m_sub)) < int(np.count_nonzero(m_box))
+
+
+def test_mobilesam_nonsquare_alignment() -> None:
+    status = get_backends_status()["mobilesam"]
+    if not (status["available"] and status["models_cached"]):
+        return
+    import cv2
+
+    img = np.full((600, 1200, 3), 240, dtype=np.uint8)
+    cv2.rectangle(img, (200, 100), (400, 300), (40, 80, 200), -1)
+    store = get_session_store()
+    sess = store.init_session(img, backend="mobilesam")
+    m = store.predict_mask(sess.session_id, points=[{"x": 300, "y": 200, "label": 1}], threshold=0.5, punch_bg=False)
+    ys, xs = np.where(m > 0)
+    assert len(ys) > 0
+    x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    assert abs(x0 - 200) <= 10 and abs(y0 - 100) <= 10
+    assert abs(x1 - 400) <= 10 and abs(y1 - 300) <= 10
+
 
 if __name__ == "__main__":
     test_curve_fitting_valid_path()
@@ -219,4 +244,5 @@ if __name__ == "__main__":
     test_vectorize_layers_grouped_svg()
     test_segmenter_status_and_preprocess()
     test_cv_backend_prompt_box_and_auto_segment()
+    test_mobilesam_nonsquare_alignment()
     print("All SVGder tests passed!")

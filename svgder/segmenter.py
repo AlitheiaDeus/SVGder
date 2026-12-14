@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import heapq
 from collections import OrderedDict
 from dataclasses import dataclass
 import importlib.util
@@ -17,9 +18,9 @@ import numpy as np
 from svgder.engines.floodfill import FloodFillOptions, _compute_floodfill_labels
 
 ENCODER_URL = "https://huggingface.co/Acly/MobileSAM/resolve/main/mobile_sam_image_encoder.onnx"
-DECODER_URL = "https://huggingface.co/Acly/MobileSAM/resolve/main/sam_mask_decoder_single.onnx"
+DECODER_URL = "https://huggingface.co/Acly/MobileSAM/resolve/main/sam_mask_decoder_multi.onnx"
 ENCODER_FILENAME = "mobile_sam_image_encoder.onnx"
-DECODER_FILENAME = "sam_mask_decoder_single.onnx"
+DECODER_FILENAME = "sam_mask_decoder_multi.onnx"
 
 SAM3_REPO = "https://huggingface.co/wkentaro/sam3-onnx-models/resolve/main"
 SAM3_URLS = {
@@ -181,21 +182,22 @@ def preprocess_for_encoder(image_bgr: np.ndarray) -> tuple[np.ndarray, tuple[int
     return nchw, (h, w), scale
 
 
-def _compute_border_bg_mask(image_bgr: np.ndarray, tol: float = 11.0) -> np.ndarray | None:
+def _compute_border_bg_mask(image_bgr: np.ndarray, tol: float = 12.0) -> np.ndarray | None:
     """Return boolean mask of border-connected background pixels in CIE Lab, or None."""
     h, w = image_bgr.shape[:2]
+    m = min(8, max(0, min(h, w) // 40))
     lab = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
-    border = np.vstack([lab[0, :], lab[-1, :], lab[:, 0], lab[:, -1]])
+    border = np.vstack([lab[m, :], lab[h - 1 - m, :], lab[:, m], lab[:, w - 1 - m]])
     med = np.median(border, axis=0)
     if float(np.mean(np.linalg.norm(border - med, axis=1) < tol)) < 0.55:
         return None
     dist = np.linalg.norm(lab - med[None, None, :], axis=2)
     candidate = (dist <= tol).astype(np.uint8) * 255
     _, labels = cv2.connectedComponents(candidate, connectivity=4)
-    border_labels = set(np.unique(labels[0, :]).tolist())
-    border_labels.update(np.unique(labels[-1, :]).tolist())
-    border_labels.update(np.unique(labels[:, 0]).tolist())
-    border_labels.update(np.unique(labels[:, -1]).tolist())
+    border_labels = set(np.unique(labels[m, :]).tolist())
+    border_labels.update(np.unique(labels[h - 1 - m, :]).tolist())
+    border_labels.update(np.unique(labels[:, m]).tolist())
+    border_labels.update(np.unique(labels[:, w - 1 - m]).tolist())
     border_labels.discard(0)
     if not border_labels:
         return None
@@ -212,6 +214,7 @@ class SegmentSession:
     scale: float
     bg_mask: np.ndarray | None = None
     cv_labels: np.ndarray | None = None
+    cv_auto_labels: np.ndarray | None = None
     auto_candidates: list[tuple[int, np.ndarray]] | None = None
     auto_cache_key: tuple[float, bool] | None = None
     last_auto_params: tuple[int, float, bool] | None = None
@@ -275,7 +278,13 @@ class SegmentSessionStore:
                 encoder, _ = self._get_mobilesam()
                 enc_input = encoder.get_inputs()[0]
                 if len(enc_input.shape) == 3:
-                    tensor = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB).astype(np.float32)
+                    # Acly/MobileSAM 3D encoder expects 1024x1024 top-left padded raw RGB float32
+                    new_w = max(1, int(round(w * scale)))
+                    new_h = max(1, int(round(h * scale)))
+                    rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+                    resized = cv2.resize(rgb, (new_w, new_h), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+                    tensor = np.zeros((1024, 1024, 3), dtype=np.float32)
+                    tensor[:new_h, :new_w, :] = resized
                 else:
                     tensor, _, scale = preprocess_for_encoder(image_bgr)
                 embedding = encoder.run(None, {enc_input.name: tensor})[0]
@@ -363,37 +372,70 @@ class SegmentSessionStore:
 
             binary = (gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD)
         else:
-            labels = self._ensure_cv_labels(sess)
-            # If image has distinct foreground islands on uniform BG (e.g. sprite/character sheet),
-            # a point click grabs the whole character island unless multiple sub-parts are needed.
-            if punch_bg and sess.bg_mask is not None and not any(int(p.get("label", 1)) == 0 for p in (points or [])):
-                fg_u8 = (~sess.bg_mask).astype(np.uint8)
-                _, cc_labels, stats, _ = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
-                picked_ccs: set[int] = set()
+            has_pos = any(int(p.get("label", 1)) == 1 for p in (points or []))
+            has_neg = any(int(p.get("label", 1)) == 0 for p in (points or []))
+
+            if has_pos and has_neg:
+                # Positive + negative clicks: use GrabCut seeded with fg/bg scribbles for clean sub-parts
+                gc_mask = np.full((h, w), cv2.GC_PR_FGD, dtype=np.uint8)
+                clicked_bg = bool(
+                    punch_bg
+                    and sess.bg_mask is not None
+                    and any(
+                        int(pt.get("label", 1)) == 1
+                        and sess.bg_mask[int(np.clip(pt["y"], 0, h - 1)), int(np.clip(pt["x"], 0, w - 1))]
+                        for pt in (points or [])
+                    )
+                )
+                if punch_bg and sess.bg_mask is not None and not clicked_bg:
+                    gc_mask[sess.bg_mask] = cv2.GC_BGD
+                rad = max(4, min(14, min(h, w) // 100))
                 for pt in points or []:
                     px = int(np.clip(pt["x"], 0, w - 1))
                     py = int(np.clip(pt["y"], 0, h - 1))
-                    cid = int(cc_labels[py, px])
-                    if cid > 0 and int(stats[cid, cv2.CC_STAT_AREA]) < int(h * w * 0.55):
-                        picked_ccs.add(cid)
-                if picked_ccs:
-                    binary = np.isin(cc_labels, list(picked_ccs))
-                    return binary.astype(np.uint8) * 255
+                    val = cv2.GC_FGD if int(pt.get("label", 1)) == 1 else cv2.GC_BGD
+                    cv2.circle(gc_mask, (px, py), rad, val, -1)
+                bgd_model = np.zeros((1, 65), dtype=np.float64)
+                fgd_model = np.zeros((1, 65), dtype=np.float64)
+                cv2.grabCut(sess.image_bgr, gc_mask, None, bgd_model, fgd_model, 3, cv2.GC_INIT_WITH_MASK)
+                binary = (gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD)
+            else:
+                # Positive-only clicks: grab whole character island on multi-island sheets,
+                # or merged CV sub-parts on single-character / non-uniform-bg images.
+                if punch_bg and sess.bg_mask is not None:
+                    fg_u8 = (~sess.bg_mask).astype(np.uint8)
+                    num_cc, cc_labels, stats, _ = cv2.connectedComponentsWithStats(fg_u8, connectivity=8)
+                    min_island = max(64, int(h * w * 0.002))
+                    n_islands = sum(1 for a in stats[1:, cv2.CC_STAT_AREA] if int(a) >= min_island)
+                    if n_islands > 1:
+                        picked_ccs: set[int] = set()
+                        for pt in points or []:
+                            px = int(np.clip(pt["x"], 0, w - 1))
+                            py = int(np.clip(pt["y"], 0, h - 1))
+                            cid = int(cc_labels[py, px])
+                            if cid > 0 and int(stats[cid, cv2.CC_STAT_AREA]) < int(h * w * 0.55):
+                                picked_ccs.add(cid)
+                        if picked_ccs:
+                            binary = np.isin(cc_labels, list(picked_ccs))
+                            return binary.astype(np.uint8) * 255
 
-            pos_ids: set[int] = set()
-            neg_ids: set[int] = set()
-            for pt in points or []:
-                px = int(np.clip(pt["x"], 0, w - 1))
-                py = int(np.clip(pt["y"], 0, h - 1))
-                lbl = int(labels[py, px])
-                if lbl <= 0:
-                    continue
-                if int(pt.get("label", 1)) == 1:
-                    pos_ids.add(lbl)
-                else:
-                    neg_ids.add(lbl)
-            pos_ids -= neg_ids
-            binary = np.isin(labels, list(pos_ids)) if pos_ids else np.zeros((h, w), dtype=bool)
+                lmap = sess.cv_auto_labels if sess.cv_auto_labels is not None else self._get_cv_auto_labels(sess, punch_bg=punch_bg)
+                fg_mask = ~sess.bg_mask if (punch_bg and sess.bg_mask is not None) else None
+                merged_segs = self._merge_cv_regions(
+                    lmap,
+                    min_px=max(40, int(h * w * 0.018 * (0.72 ** 4))),
+                    max_px=int(h * w * 0.65),
+                    fg_mask=fg_mask,
+                )
+                binary = np.zeros((h, w), dtype=bool)
+                for seg in merged_segs:
+                    sm = seg["mask"] > 0
+                    if any(
+                        int(pt.get("label", 1)) == 1
+                        and sm[int(np.clip(pt["y"], 0, h - 1)), int(np.clip(pt["x"], 0, w - 1))]
+                        for pt in (points or [])
+                    ):
+                        binary |= sm
 
         if punch_bg and sess.bg_mask is not None:
             clicked_bg = any(
@@ -608,7 +650,7 @@ class SegmentSessionStore:
             clean = phrase.strip()
             if not clean:
                 continue
-            binary = self._run_sam3_decode(sess, prompt_text=clean, box=[0, 0, w, h], score_thresh=score_thresh)
+            binary = self._run_sam3_decode(sess, prompt_text=clean, box=None, score_thresh=score_thresh)
             if punch_bg and sess.bg_mask is not None:
                 binary &= ~sess.bg_mask
             area = int(np.count_nonzero(binary))
@@ -623,6 +665,144 @@ class SegmentSessionStore:
                 "bbox": [int(xs_idx.min()), int(ys_idx.min()), int(xs_idx.max()) + 1, int(ys_idx.max()) + 1],
             })
         return results
+
+    def _get_cv_auto_labels(self, sess: SegmentSession, punch_bg: bool) -> np.ndarray:
+        """Compute and cache fine-grained floodfill labels for CV auto-segmentation."""
+        fg_mask = ~sess.bg_mask if (punch_bg and sess.bg_mask is not None) else None
+        labels, _, _ = _compute_floodfill_labels(
+            sess.image_bgr,
+            FloodFillOptions(color_tolerance=12.0, edge_sensitivity=16.0, min_area=32.0),
+            fg_mask=fg_mask,
+        )
+        lmap = labels.astype(np.int32, copy=True)
+        if fg_mask is not None:
+            lmap[~fg_mask] = 0
+            # Assign any tiny unlabeled foreground pixels to adjacent floodfill regions
+            missing = fg_mask & (lmap == 0)
+            for _ in range(16):
+                if not np.any(missing):
+                    break
+                nbr = np.zeros_like(lmap)
+                nbr[:, 1:] = np.where(lmap[:, :-1] > 0, lmap[:, :-1], nbr[:, 1:])
+                nbr[:, :-1] = np.where((nbr[:, :-1] == 0) & (lmap[:, 1:] > 0), lmap[:, 1:], nbr[:, :-1])
+                nbr[1:, :] = np.where((nbr[1:, :] == 0) & (lmap[:-1, :] > 0), lmap[:-1, :], nbr[1:, :])
+                nbr[:-1, :] = np.where((nbr[:-1, :] == 0) & (lmap[1:, :] > 0), lmap[1:, :], nbr[:-1, :])
+                fill = missing & (nbr > 0)
+                if not np.any(fill):
+                    break
+                lmap[fill] = nbr[fill]
+                missing &= ~fill
+        sess.cv_auto_labels = lmap
+        return lmap
+
+    @staticmethod
+    def _merge_cv_regions(
+        lmap: np.ndarray,
+        min_px: int,
+        max_px: int,
+        fg_mask: np.ndarray | None,
+    ) -> list[dict]:
+        """Merge foreground regions smaller than min_px into their largest touching neighbor."""
+        h, w = lmap.shape
+        n_lbl = int(lmap.max())
+        if n_lbl <= 0:
+            return []
+
+        areas = np.bincount(lmap.ravel(), minlength=n_lbl + 1)
+        h_diff = (lmap[:, :-1] != lmap[:, 1:]) & (lmap[:, :-1] > 0) & (lmap[:, 1:] > 0)
+        v_diff = (lmap[:-1, :] != lmap[1:, :]) & (lmap[:-1, :] > 0) & (lmap[1:, :] > 0)
+        u = np.concatenate([lmap[:, :-1][h_diff], lmap[:-1, :][v_diff]])
+        v = np.concatenate([lmap[:, 1:][h_diff], lmap[1:, :][v_diff]])
+        keys = np.unique(np.minimum(u, v).astype(np.int64) * (n_lbl + 1) + np.maximum(u, v))
+
+        adj: dict[int, set[int]] = {}
+        for k in keys.tolist():
+            a, b = divmod(k, n_lbl + 1)
+            adj.setdefault(a, set()).add(b)
+            adj.setdefault(b, set()).add(a)
+
+        parent = list(range(n_lbl + 1))
+        size = areas.tolist()
+
+        def find(x: int) -> int:
+            while parent[x] != x:
+                parent[x] = parent[parent[x]]
+                x = parent[x]
+            return x
+
+        heap = [(size[i], i) for i in range(1, n_lbl + 1) if 0 < size[i] < min_px]
+        heapq.heapify(heap)
+        while heap:
+            sz, r = heapq.heappop(heap)
+            r = find(r)
+            if size[r] != sz or size[r] >= min_px:
+                continue
+            nbs = {find(nb) for nb in adj.get(r, ())}
+            nbs.discard(r)
+            if not nbs:
+                continue
+            target = max(nbs, key=lambda n: size[n])
+            parent[r] = target
+            size[target] += size[r]
+            size[r] = 0
+            t_adj = adj.setdefault(target, set())
+            for nb in nbs:
+                if nb != target:
+                    t_adj.add(nb)
+                    adj.setdefault(nb, set()).add(target)
+            if size[target] < min_px:
+                heapq.heappush(heap, (size[target], target))
+
+        lut = np.array([find(i) for i in range(n_lbl + 1)], dtype=np.int32)
+        merged = lut[lmap]
+
+        # Fold any isolated tiny regions (< min_px) or remaining unassigned fg pixels into nearest kept region
+        kept_ids = [i for i in range(1, n_lbl + 1) if parent[i] == i and min_px <= size[i] <= max_px]
+        if kept_ids:
+            kept_set = set(kept_ids)
+            centroids_kept: list[tuple[int, float, float]] = []
+            for kid in kept_ids:
+                ys_k, xs_k = np.where(merged == kid)
+                if len(ys_k):
+                    centroids_kept.append((kid, float(xs_k.mean()), float(ys_k.mean())))
+            orphan_ids = [i for i in range(1, n_lbl + 1) if parent[i] == i and 0 < size[i] < min_px]
+            for oid in orphan_ids:
+                m_o = merged == oid
+                ys_o, xs_o = np.where(m_o)
+                if not len(ys_o):
+                    continue
+                ox, oy = float(xs_o.mean()), float(ys_o.mean())
+                nearest_kid = min(centroids_kept, key=lambda c: (c[1] - ox) ** 2 + (c[2] - oy) ** 2)[0]
+                merged[m_o] = nearest_kid
+            if fg_mask is not None:
+                rem = fg_mask & (merged == 0)
+                if np.any(rem):
+                    num_rem, rem_cc = cv2.connectedComponents(rem.astype(np.uint8), connectivity=8)
+                    for r_id in range(1, num_rem):
+                        m_r = rem_cc == r_id
+                        ys_r, xs_r = np.where(m_r)
+                        rx, ry = float(xs_r.mean()), float(ys_r.mean())
+                        nearest_kid = min(centroids_kept, key=lambda c: (c[1] - rx) ** 2 + (c[2] - ry) ** 2)[0]
+                        merged[m_r] = nearest_kid
+            final_ids = sorted(kept_set, key=lambda k: int(np.count_nonzero(merged == k)))
+        else:
+            final_ids = [i for i in range(1, n_lbl + 1) if parent[i] == i and 0 < size[i] <= max_px]
+            final_ids.sort(key=lambda k: size[k])
+
+        segments: list[dict] = []
+        for lbl in final_ids:
+            m = merged == lbl
+            area = int(np.count_nonzero(m))
+            if area == 0 or area > max_px:
+                continue
+            ys_idx, xs_idx = np.where(m)
+            segments.append({
+                "id": f"seg-{len(segments) + 1}",
+                "mask": (m.astype(np.uint8) * 255),
+                "area_px": area,
+                "bbox": [int(xs_idx.min()), int(ys_idx.min()), int(xs_idx.max()) + 1, int(ys_idx.max()) + 1],
+            })
+        return segments
 
     def _collect_auto_candidates(
         self,
@@ -639,17 +819,11 @@ class SegmentSessionStore:
         candidates: list[tuple[int, np.ndarray]] = []
 
         if sess.backend == "cv":
-            labels, _, _ = _compute_floodfill_labels(
-                sess.image_bgr,
-                FloodFillOptions(color_tolerance=12.0, edge_sensitivity=16.0, min_area=32.0),
-                fg_mask=(~sess.bg_mask if (punch_bg and sess.bg_mask is not None) else None),
-            )
-            for lbl in np.unique(labels):
+            lmap = self._get_cv_auto_labels(sess, punch_bg=punch_bg)
+            for lbl in np.unique(lmap):
                 if lbl <= 0:
                     continue
-                m = labels == lbl
-                if punch_bg and sess.bg_mask is not None:
-                    m = m & ~sess.bg_mask
+                m = lmap == lbl
                 area = int(np.count_nonzero(m))
                 if area >= 24:
                     candidates.append((area, m))
@@ -707,6 +881,46 @@ class SegmentSessionStore:
                     if area < int(h * w * 0.25):
                         covered |= m
 
+        if sess.backend == "mobilesam" and len(candidates) <= 2:
+            # Point-only prompts on uniform-BG single characters often return the whole silhouette;
+            # refine CV-merged part boxes with MobileSAM box+point prompts for clean neural sub-parts.
+            lmap = self._get_cv_auto_labels(sess, punch_bg=punch_bg)
+            fg_mask = ~sess.bg_mask if (punch_bg and sess.bg_mask is not None) else None
+            part_min = max(40, int(h * w * 0.018 * (0.72 ** 4)))
+            cv_parts = self._merge_cv_regions(lmap, min_px=part_min, max_px=int(h * w * 0.65), fg_mask=fg_mask)
+            refined: list[tuple[int, np.ndarray]] = []
+            for part in cv_parts:
+                pm = part["mask"] > 0
+                ys_p, xs_p = np.where(pm)
+                if not len(ys_p):
+                    continue
+                mid = len(ys_p) // 2
+                pt = {"x": int(xs_p[mid]), "y": int(ys_p[mid]), "label": 1}
+                # Use tight box without bg_mask clipping to avoid whole-body fallback on single characters
+                pred_u8 = self.predict_mask(
+                    sess.session_id,
+                    points=[pt],
+                    box=[float(b) for b in part["bbox"]],
+                    threshold=threshold,
+                    punch_bg=punch_bg,
+                )
+                rm = pred_u8 > 0
+                r_area = int(np.count_nonzero(rm))
+                # If MobileSAM spilled far beyond the part box's area, keep the CV part mask
+                if r_area < min_raw_area or r_area > part["area_px"] * 2.2:
+                    rm = pm
+                    r_area = part["area_px"]
+                dup = False
+                for _, prev in refined:
+                    inter = int(np.count_nonzero(rm & prev))
+                    if inter > 0 and inter / max(1, int(np.count_nonzero(rm | prev))) > 0.72:
+                        dup = True
+                        break
+                if not dup:
+                    refined.append((r_area, rm))
+            if len(refined) > len(candidates):
+                candidates = refined
+
         candidates.sort(key=lambda item: item[0])
         sess.auto_candidates = candidates
         sess.auto_cache_key = cache_key
@@ -736,7 +950,7 @@ class SegmentSessionStore:
             islands: list[tuple[int, int, int, np.ndarray]] = []
             for cid in range(1, num_cc):
                 area = int(stats[cid, cv2.CC_STAT_AREA])
-                if area < min_island:
+                if area < min_island or area > int(total_px * 0.55):
                     continue
                 cx, cy = centroids[cid]
                 # Sort in reading order (row-major bands)
@@ -750,16 +964,23 @@ class SegmentSessionStore:
                     if sess.backend == "cv":
                         m = island_mask
                     else:
-                        # Refine island using backend box prompt, clipped strictly to this island
+                        # Refine island using backend box prompt (without bg_mask clipping so white clothes
+                        # are preserved and floor shadows are cleanly excluded by the neural decoder)
+                        pad = 12
+                        pbox = [
+                            float(max(0, bbox[0] - pad)),
+                            float(max(0, bbox[1] - pad)),
+                            float(min(w, bbox[2] + pad)),
+                            float(min(h, bbox[3] + pad)),
+                        ]
                         pred_u8 = self.predict_mask(
                             sess.session_id,
-                            box=[float(b) for b in bbox],
+                            box=pbox,
                             threshold=tuned_threshold,
-                            punch_bg=tuned_punch_bg,
+                            punch_bg=False,
                         )
-                        pred_m = (pred_u8 > 0) & island_mask
-                        # If single-mask neural decoder only grabbed a sub-part or missed details, keep full island
-                        m = pred_m if int(np.count_nonzero(pred_m)) >= int(area * 0.94) else island_mask
+                        pred_m = pred_u8 > 0
+                        m = pred_m if int(np.count_nonzero(pred_m)) >= int(area * 0.35) else island_mask
                     final_area = int(np.count_nonzero(m))
                     ys_f, xs_f = np.where(m)
                     segs.append({
@@ -771,6 +992,30 @@ class SegmentSessionStore:
                 chosen_d = 3 if auto_tune else max(1, min(10, int(detail)))
                 sess.last_auto_params = (chosen_d, tuned_threshold, tuned_punch_bg)
                 return chosen_d, segs
+
+        cache_key = (round(float(tuned_threshold), 3), bool(tuned_punch_bg))
+        if sess.backend == "cv":
+            if sess.cv_auto_labels is None or sess.auto_cache_key != cache_key:
+                self._get_cv_auto_labels(sess, punch_bg=tuned_punch_bg)
+                sess.auto_cache_key = cache_key
+            fg_mask = ~sess.bg_mask if (tuned_punch_bg and sess.bg_mask is not None) else None
+
+            def _build_for_detail(d: int) -> list[dict]:
+                d_clamped = max(1, min(10, int(d)))
+                min_ratio = 0.018 * (0.72 ** (d_clamped - 1))
+                min_px = max(40, int(total_px * min_ratio))
+                max_px = int(total_px * 0.65)
+                assert sess.cv_auto_labels is not None
+                return self._merge_cv_regions(sess.cv_auto_labels, min_px=min_px, max_px=max_px, fg_mask=fg_mask)
+
+            if auto_tune:
+                chosen_d = 5
+                sess.last_auto_params = (chosen_d, tuned_threshold, tuned_punch_bg)
+                return chosen_d, _build_for_detail(chosen_d)
+
+            chosen_d = max(1, min(10, int(detail)))
+            sess.last_auto_params = (chosen_d, tuned_threshold, tuned_punch_bg)
+            return chosen_d, _build_for_detail(detail)
 
         candidates = self._collect_auto_candidates(sess, threshold=tuned_threshold, punch_bg=tuned_punch_bg)
 
