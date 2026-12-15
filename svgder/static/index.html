@@ -456,6 +456,49 @@
       line-height: 1.35;
     }
     .seg-banner code { color: var(--accent2); }
+    .wip-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 8px 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--panel);
+      font-size: 0.78rem;
+    }
+    .wip-bar .wip-btn {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+    .wip-bar .wip-btn:hover { border-color: var(--accent2); }
+    .wip-bar .wip-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .wip-bar .wip-counter {
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      min-width: 82px;
+      text-align: right;
+    }
+    .wip-bar select {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 3px 6px;
+      font-size: 0.75rem;
+    }
+    .wip-just-added {
+      filter: drop-shadow(0 0 6px #ff6fb5) drop-shadow(0 0 2px #ffffff);
+      opacity: 1 !important;
+    }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -634,11 +677,33 @@
         <button class="pill" data-view="svg">SVG Only</button>
         <button class="pill" data-view="raster">Original Only</button>
         <button class="pill" data-view="diff">Diff</button>
+        <span style="width:1px; height:18px; background:var(--border); margin:0 2px;"></span>
+        <button class="pill" id="wipReplayToggleBtn" aria-pressed="false" title="Toggle WIP build-order replay">WIP Replay</button>
       </div>
       <div class="pill-row">
         <label style="gap:8px">Split <input type="range" id="splitRange" min="0" max="100" step="0.5" value="50" style="width:110px" /></label>
         <label style="gap:8px">Zoom <input type="range" id="zoomRange" min="1" max="6" step="0.25" value="1" style="width:100px" /> <span id="zoomVal">1x</span></label>
       </div>
+    </div>
+
+    <div class="wip-bar hidden" id="wipReplayBar">
+      <button class="wip-btn" id="wipPlayBtn" title="Play / Pause build replay">▶ Play</button>
+      <button class="wip-btn" id="wipStepBackBtn" title="Step back 1 shape">-1</button>
+      <button class="wip-btn" id="wipStepFwdBtn" title="Step forward 1 shape">+1</button>
+      <input type="range" id="wipRange" min="0" max="0" value="0" style="flex:1; min-width:140px;" />
+      <span class="wip-counter" id="wipCounter">0 / 0</span>
+      <label style="gap:4px; color:var(--muted);">Speed
+        <select id="wipSpeed">
+          <option value="1">1x</option>
+          <option value="2">2x</option>
+          <option value="5" selected>5x</option>
+          <option value="10">10x</option>
+          <option value="25">25x</option>
+        </select>
+      </label>
+      <button class="wip-btn active" id="wipHighlightBtn" aria-pressed="true" title="Highlight newly added element">Highlight: On</button>
+      <button class="wip-btn" id="wipLoadSvgBtn" title="Load an external .svg file to inspect its build order">Load .SVG</button>
+      <input type="file" id="wipSvgFileInput" accept=".svg,image/svg+xml" class="hidden" />
     </div>
 
     <div class="stage">
@@ -1345,6 +1410,7 @@
     function applyVectorResult(data, fromCache = false) {
       lastSvg = data.svg;
       $("svgContainer").innerHTML = data.svg;
+      if (typeof refreshWipReplay === "function") refreshWipReplay(true);
       $("downloadBtn").disabled = false;
       $("copyViewBtn").disabled = false;
       $("downloadViewBtn").disabled = false;
@@ -1631,6 +1697,7 @@
         const data = await res.json();
         if (seq !== previewSeq) return;
         $("svgContainer").innerHTML = data.svg;
+        if (typeof refreshWipReplay === "function") refreshWipReplay(false);
         $("stEngine").textContent = `${data.mode} (preview)`;
         $("stTime").textContent = `${data.elapsed_ms} ms`;
         $("stElems").textContent = "—";
@@ -2801,6 +2868,198 @@
         btn.disabled = false;
         btn.textContent = prev;
       }
+    });
+
+    // ── WIP Build-Order Replay ──
+    let wipReplayActive = false;
+    let wipPlaying = false;
+    let wipHighlight = true;
+    let wipElems = [];
+    let wipIndex = 0;
+    let wipPrevIndex = 0;
+    let wipRafId = null;
+    let wipLastTs = 0;
+    let wipCarry = 0;
+
+    function collectWipElements() {
+      const svgEl = $("svgContainer").querySelector("svg");
+      if (!svgEl) return [];
+      const all = svgEl.querySelectorAll("path, polygon, circle, ellipse, rect, line, polyline");
+      return Array.from(all).filter((el) => !el.closest("defs, clipPath, mask, pattern, marker"));
+    }
+
+    function clearWipStyles() {
+      for (const el of wipElems) {
+        el.style.display = "";
+        el.classList.remove("wip-just-added");
+      }
+    }
+
+    function applyWipFrame(prevIdx = wipIndex) {
+      const total = wipElems.length;
+      const idx = Math.max(0, Math.min(total, wipIndex));
+      wipIndex = idx;
+      const hiStart = wipHighlight && idx > prevIdx ? prevIdx : Math.max(0, idx - 1);
+
+      for (let i = 0; i < total; i++) {
+        const el = wipElems[i];
+        if (i < idx) {
+          el.style.display = "";
+          if (wipHighlight && idx > 0 && i >= hiStart && i < idx) {
+            el.classList.add("wip-just-added");
+          } else {
+            el.classList.remove("wip-just-added");
+          }
+        } else {
+          el.style.display = "none";
+          el.classList.remove("wip-just-added");
+        }
+      }
+
+      $("wipRange").max = String(total);
+      $("wipRange").value = String(idx);
+      $("wipCounter").textContent = total ? `${idx} / ${total}` : "0 / 0";
+      wipPrevIndex = idx;
+    }
+
+    function stopWipPlayback() {
+      wipPlaying = false;
+      if (wipRafId !== null) {
+        cancelAnimationFrame(wipRafId);
+        wipRafId = null;
+      }
+      $("wipPlayBtn").textContent = "▶ Play";
+    }
+
+    function wipTick(ts) {
+      if (!wipPlaying || !wipReplayActive) return;
+      if (!wipLastTs) wipLastTs = ts;
+      const dt = Math.min(0.1, (ts - wipLastTs) / 1000);
+      wipLastTs = ts;
+
+      const speed = Number($("wipSpeed").value) || 5;
+      const baseRate = Math.max(6, wipElems.length / 10);
+      wipCarry += dt * baseRate * speed;
+      const step = Math.floor(wipCarry);
+      if (step >= 1) {
+        wipCarry -= step;
+        const prev = wipIndex;
+        wipIndex = Math.min(wipElems.length, wipIndex + step);
+        applyWipFrame(prev);
+        if (wipIndex >= wipElems.length) {
+          stopWipPlayback();
+          return;
+        }
+      }
+      wipRafId = requestAnimationFrame(wipTick);
+    }
+
+    function startWipPlayback() {
+      if (!wipElems.length) return;
+      if (wipIndex >= wipElems.length) {
+        wipIndex = 0;
+        applyWipFrame(0);
+      }
+      wipPlaying = true;
+      wipLastTs = 0;
+      wipCarry = 0;
+      $("wipPlayBtn").textContent = "❚❚ Pause";
+      wipRafId = requestAnimationFrame(wipTick);
+    }
+
+    function refreshWipReplay(autoRewind = false) {
+      stopWipPlayback();
+      wipElems = collectWipElements();
+      if (!wipReplayActive) {
+        $("wipRange").max = String(wipElems.length);
+        $("wipCounter").textContent = wipElems.length ? `${wipElems.length} / ${wipElems.length}` : "0 / 0";
+        return;
+      }
+      wipIndex = autoRewind ? 0 : wipElems.length;
+      applyWipFrame(wipIndex);
+      if (autoRewind && wipElems.length > 0) {
+        startWipPlayback();
+      }
+    }
+
+    $("wipReplayToggleBtn").addEventListener("click", () => {
+      wipReplayActive = !wipReplayActive;
+      const btn = $("wipReplayToggleBtn");
+      btn.classList.toggle("active", wipReplayActive);
+      btn.setAttribute("aria-pressed", String(wipReplayActive));
+      $("wipReplayBar").classList.toggle("hidden", !wipReplayActive);
+
+      if (wipReplayActive) {
+        if (currentView === "raster") {
+          document.querySelector('.pill[data-view="svg"]').click();
+        }
+        wipElems = collectWipElements();
+        wipIndex = wipElems.length;
+        applyWipFrame(wipIndex);
+      } else {
+        stopWipPlayback();
+        clearWipStyles();
+      }
+    });
+
+    $("wipPlayBtn").addEventListener("click", () => {
+      if (wipPlaying) stopWipPlayback();
+      else startWipPlayback();
+    });
+
+    $("wipStepBackBtn").addEventListener("click", () => {
+      stopWipPlayback();
+      const prev = wipIndex;
+      wipIndex = Math.max(0, wipIndex - 1);
+      applyWipFrame(prev);
+    });
+
+    $("wipStepFwdBtn").addEventListener("click", () => {
+      stopWipPlayback();
+      const prev = wipIndex;
+      wipIndex = Math.min(wipElems.length, wipIndex + 1);
+      applyWipFrame(prev);
+    });
+
+    $("wipRange").addEventListener("input", () => {
+      stopWipPlayback();
+      const prev = wipIndex;
+      wipIndex = Number($("wipRange").value) || 0;
+      applyWipFrame(prev);
+    });
+
+    $("wipHighlightBtn").addEventListener("click", () => {
+      wipHighlight = !wipHighlight;
+      const btn = $("wipHighlightBtn");
+      btn.classList.toggle("active", wipHighlight);
+      btn.setAttribute("aria-pressed", String(wipHighlight));
+      btn.textContent = wipHighlight ? "Highlight: On" : "Highlight: Off";
+      if (wipReplayActive) applyWipFrame(wipIndex);
+    });
+
+    $("wipLoadSvgBtn").addEventListener("click", () => $("wipSvgFileInput").click());
+    $("wipSvgFileInput").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      if (!text.includes("<svg")) {
+        alert("Selected file does not contain a valid <svg> element.");
+        return;
+      }
+      lastSvg = text;
+      $("svgContainer").innerHTML = text;
+      $("downloadBtn").disabled = false;
+      $("copyViewBtn").disabled = false;
+      $("downloadViewBtn").disabled = false;
+      $("stEngine").textContent = `uploaded (${file.name})`;
+      $("stSize").textContent = `${(text.length / 1024).toFixed(1)} KB`;
+      if (currentView === "raster") {
+        document.querySelector('.pill[data-view="svg"]').click();
+      } else {
+        updateSplit();
+      }
+      refreshWipReplay(true);
+      e.target.value = "";
     });
 
     // Keep Split Compare as default and render fast preview on load
