@@ -1,6 +1,6 @@
 # SVGder
 
-> **Raster-to-SVG Lab** — six distinct vectorization engines in one CLI & interactive Studio: **Gremlin** (Bezier tracer), **Canny** (multi-channel edge strokes), **Gaussian Blobs** (splat optimizer), **Low-Poly** (Delaunay mesh), **Floodfill** (edge-barrier regions), and **String Art** (3× virtual pin-ring chords).
+> **Raster-to-SVG Lab** — seven built-in CPU vectorization engines (plus optional `Unlimited SVG` VLM) in one CLI & interactive Studio: **Gremlin** (Bezier tracer), **Canny** (multi-channel edge strokes), **Gaussian Blobs** (splat optimizer), **Low-Poly** (Delaunay mesh), **Floodfill** (edge-barrier regions), **String Art** (3× virtual pin-ring chords), and **Tesselisk** (amodal painter's-order + crack-edge residual QA).
 
 ---
 
@@ -8,10 +8,10 @@
 
 Converted from the `1024×1024` raster [Ramapillar.jpeg](Ramapillar.jpeg):
 
-| Original Raster | **Gremlin** (Flagship) | **Canny** (`colored`) | **Gaussian Blobs** (Soft) | **String Art** (`3.0×` Ring) |
-| :---: | :---: | :---: | :---: | :---: |
-| <img src="Ramapillar.jpeg" width="180" alt="Ramapillar Original"/> | <img src="Ramapillar_gremlin.svg" width="180" alt="Ramapillar Gremlin SVG"/> | <img src="Ramapillar_canny.svg" width="180" alt="Ramapillar Canny SVG"/> | <img src="Ramapillar_blobs.svg" width="180" alt="Ramapillar Blobs SVG"/> | <img src="Ramapillar_stringart.svg" width="180" alt="Ramapillar String Art SVG"/> |
-| `1024×1024` JPEG (`169.5 KB`) | **18 colors · 298 paths** (`160.8 KB`) | **119 Bezier strokes** (`69.7 KB`) | **218 Gaussian splats** (`85.7 KB`) | **1,200 color chords** (`84.6 KB`) |
+| Original Raster | **Gremlin** (Flagship) | **Canny** (`colored`) | **Gaussian Blobs** (Soft) | **String Art** (`3.0×` Ring) | **Tesselisk** (Amodal) |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| <img src="Ramapillar.jpeg" width="160" alt="Ramapillar Original"/> | <img src="Ramapillar_gremlin.svg" width="160" alt="Ramapillar Gremlin SVG"/> | <img src="Ramapillar_canny.svg" width="160" alt="Ramapillar Canny SVG"/> | <img src="Ramapillar_blobs.svg" width="160" alt="Ramapillar Blobs SVG"/> | <img src="Ramapillar_stringart.svg" width="160" alt="Ramapillar String Art SVG"/> | <img src="Ramapillar_tesselisk.svg" width="160" alt="Ramapillar Tesselisk SVG"/> |
+| `1024×1024` JPEG (`169.5 KB`) | **18 colors · 298 paths** (`160.8 KB`) | **119 Bezier strokes** (`69.7 KB`) | **218 Gaussian splats** (`85.7 KB`) | **1,200 color chords** (`84.6 KB`) | **55 colors · 213 paths** (`120.3 KB`) |
 
 ---
 
@@ -47,6 +47,12 @@ Edge-barrier flood-search segmentation:
 Computational Radon-style chord weaving:
 - Places pins on a **3× diameter virtual ring** (`--string-ring-scale 3.0`) and clips chords to the inner `rect` or `circle` frame, eliminating rim clustering/haloing.
 - Supports closed-form **Full Color** (`--string-color color`), **CMYK Threads** (`cmyk`), and **Mono Black** (`mono`).
+
+### 7. Tesselisk (`--mode tesselisk`)
+Zero-extra 5-stage amodal painter's-order vectorizer (see [docs/tesselisk/tesselisk.md](docs/tesselisk/tesselisk.md)):
+- **Scale-aware conditioning & zero-shift hierarchy**: 3×3 median + Guided Rolling Guidance Filter + watershed basin merging by CIEDE2000.
+- **Law–Kang depth ordering & amodal bridging**: Orders layers via convex-hull occlusion graphs, bridges split base shapes strictly inside upper occluder domains clamped to the foreground silhouette, and samples unwashed colors from the Euclidean distance-transform core.
+- **Crack-edge contours & closed-loop residual QA**: Traces exact inter-pixel crack edges (zero 0.5 px shrinkage), renders a 3× sRGB buffer to extract missed thin highlights while rejecting anti-aliasing edge halos, and supports `--tesselisk-cutout` for disjoint fabrication exports.
 
 ---
 
@@ -94,8 +100,11 @@ cargo build --release --manifest-path native/curves-rs/Cargo.toml
 # Flagship Gremlin conversion
 python -m svgder Ramapillar.jpeg -o Ramapillar.svg --mode gremlin
 
-# Generate all six engines at once
+# Generate all seven built-in engines at once
 python -m svgder Ramapillar.jpeg --mode all
+
+# Tesselisk amodal painter's-order vectorization (or --tesselisk-cutout for disjoint mosaic)
+python -m svgder Ramapillar.jpeg -o Ramapillar_tesselisk.svg --mode tesselisk
 
 # Canny lineart variants
 python -m svgder Ramapillar.jpeg -o Ramapillar_neon.svg --mode canny --canny-style neon --stroke-width 2.2

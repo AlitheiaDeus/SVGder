@@ -14,6 +14,7 @@ from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
 from svgder.engines.stringart import StringArtOptions, vectorize_stringart
+from svgder.engines.tesselisk import TesseliskOptions, vectorize_tesselisk
 from svgder.engines.unlimited_svg import (
     UnlimitedSVGOptions,
     download_unlimited_svg_model,
@@ -45,6 +46,11 @@ def convert_file(
     string_color: str = "color",
     string_crop: str = "rect",
     string_opacity: float = 0.30,
+    tesselisk_merge_de: float = 5.5,
+    tesselisk_bridge_radius: int = 4,
+    tesselisk_residual_passes: int = 0,
+    tesselisk_residual_de: float = 5.5,
+    tesselisk_cutout: bool = False,
     unlimited_max_tokens: int = 8192,
 ) -> dict:
     img = cv2.imread(str(input_path), cv2.IMREAD_COLOR)
@@ -110,6 +116,19 @@ def convert_file(
                 line_opacity=string_opacity,
             ),
         )
+    elif mode == "tesselisk":
+        svg, stats = vectorize_tesselisk(
+            img,
+            TesseliskOptions(
+                merge_delta_e=tesselisk_merge_de,
+                bridge_radius=tesselisk_bridge_radius,
+                residual_passes=tesselisk_residual_passes,
+                residual_delta_e=tesselisk_residual_de,
+                tolerance=tolerance,
+                background=background,  # type: ignore[arg-type]
+                cutout=tesselisk_cutout,
+            ),
+        )
     elif mode == "unlimited_svg":
         svg, stats = vectorize_unlimited_svg(
             img,
@@ -139,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "-m",
         "--mode",
-        choices=["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "unlimited_svg", "all"],
+        choices=["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "tesselisk", "unlimited_svg", "all"],
         default="gremlin",
         help="Vectorization engine (default: gremlin).",
     )
@@ -163,6 +182,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--string-color", choices=["color", "mono", "cmyk"], default="color", help="Color solver in stringart mode (default: color).")
     parser.add_argument("--string-crop", choices=["rect", "circle"], default="rect", help="Crop shape in stringart mode (default: rect).")
     parser.add_argument("--string-opacity", type=float, default=0.30, help="Thread opacity in stringart mode (default: 0.30).")
+    parser.add_argument("--tesselisk-merge-de", type=float, default=5.5, help="Color merge Delta-E in tesselisk mode (default: 5.5).")
+    parser.add_argument("--tesselisk-bridge-radius", type=int, default=4, help="Amodal occlusion bridge radius in px (default: 4).")
+    parser.add_argument("--tesselisk-residual-passes", type=int, default=0, help="Closed-loop residual refinement passes (default: 0).")
+    parser.add_argument("--tesselisk-residual-de", type=float, default=5.5, help="Residual Delta-E threshold in tesselisk mode (default: 5.5).")
+    parser.add_argument("--tesselisk-cutout", action="store_true", help="Emit disjoint cutout mosaic in tesselisk mode.")
     parser.add_argument("--max-new-tokens", type=int, default=8192, help="Max generated tokens in unlimited_svg mode (default: 8192).")
     parser.add_argument("--serve", action="store_true", help="Launch the interactive SVGder Studio web UI.")
     parser.add_argument("--port", type=int, default=8765, help="Port for --serve (default: 8765).")
@@ -195,7 +219,7 @@ def main(argv: list[str] | None = None) -> int:
     inp = Path(args.input)
     if args.mode == "all":
         stem = inp.with_suffix("")
-        for m in ("gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart"):
+        for m in ("gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "tesselisk"):
             out = Path(f"{stem}_{m}.svg")
             stats = convert_file(
                 inp,
@@ -221,6 +245,11 @@ def main(argv: list[str] | None = None) -> int:
                 string_color=args.string_color,
                 string_crop=args.string_crop,
                 string_opacity=args.string_opacity,
+                tesselisk_merge_de=args.tesselisk_merge_de,
+                tesselisk_bridge_radius=args.tesselisk_bridge_radius,
+                tesselisk_residual_passes=args.tesselisk_residual_passes,
+                tesselisk_residual_de=args.tesselisk_residual_de,
+                tesselisk_cutout=args.tesselisk_cutout,
             )
             print(f"[{m}] -> {out} | {stats}")
         return 0
@@ -250,6 +279,11 @@ def main(argv: list[str] | None = None) -> int:
         string_color=args.string_color,
         string_crop=args.string_crop,
         string_opacity=args.string_opacity,
+        tesselisk_merge_de=args.tesselisk_merge_de,
+        tesselisk_bridge_radius=args.tesselisk_bridge_radius,
+        tesselisk_residual_passes=args.tesselisk_residual_passes,
+        tesselisk_residual_de=args.tesselisk_residual_de,
+        tesselisk_cutout=args.tesselisk_cutout,
         unlimited_max_tokens=args.max_new_tokens,
     )
     print(f"[{args.mode}] -> {out} | {stats}")

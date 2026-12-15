@@ -11,8 +11,9 @@ import numpy as np
 
 from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, _offset_svg_path, vectorize_gremlin
+from svgder.engines.tesselisk import TesseliskOptions, vectorize_tesselisk
 
-SUPPORTED_LAYER_MODES = ("gremlin", "floodfill")
+SUPPORTED_LAYER_MODES = ("gremlin", "floodfill", "tesselisk")
 
 
 @dataclass
@@ -61,6 +62,7 @@ def vectorize_layers(
     mode: str = "gremlin",
     gremlin_options: GremlinOptions | None = None,
     floodfill_options: FloodFillOptions | None = None,
+    tesselisk_options: TesseliskOptions | None = None,
     include_remainder: bool = False,
 ) -> tuple[str, dict]:
     """Vectorize ordered binary layer masks into a single SVG with <g id="..."> groups."""
@@ -104,6 +106,8 @@ def vectorize_layers(
 
         if mode == "gremlin":
             layer_svg, _ = vectorize_gremlin(crop_bgr, gremlin_options, fg_mask=crop_mask)
+        elif mode == "tesselisk":
+            layer_svg, _ = vectorize_tesselisk(crop_bgr, tesselisk_options, fg_mask=crop_mask)
         else:
             layer_svg, _ = vectorize_floodfill(crop_bgr, floodfill_options, fg_mask=crop_mask)
 

@@ -17,6 +17,7 @@ venv/
 *.local.env
 
 # --- Internal Scratchpads & Temp Files ---
+.agents/
 internal/
 scratch/
 AGENTS.md

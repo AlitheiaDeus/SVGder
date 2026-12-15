@@ -13,6 +13,12 @@ from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
 from svgder.engines.stringart import StringArtOptions, vectorize_stringart
+from svgder.engines.tesselisk import (
+    TesseliskOptions,
+    _extract_crack_edge_contours,
+    preview_tesselisk,
+    vectorize_tesselisk,
+)
 from svgder.layers import LayerSpec, vectorize_layers
 from svgder.segmenter import get_backends_status, get_session_store, is_sam_available, preprocess_for_encoder
 
@@ -148,7 +154,7 @@ def test_vectorize_layers_grouped_svg() -> None:
         LayerSpec(name="circle", mask=circle_mask & ~diamond_mask),
         LayerSpec(name="diamond", mask=diamond_mask),
     ]
-    for mode in ("gremlin", "floodfill"):
+    for mode in ("gremlin", "floodfill", "tesselisk"):
         svg, stats = vectorize_layers(img, layers, mode=mode)
         root = ET.fromstring(svg)
         group_ids = [el.attrib.get("id") for el in root if el.tag.endswith("g")]
@@ -161,6 +167,71 @@ def test_vectorize_layers_grouped_svg() -> None:
         raise AssertionError("Expected ValueError for unsupported layer mode 'canny'")
     except ValueError:
         pass
+
+
+def test_tesselisk_engine_valid_svg() -> None:
+    import cv2
+
+    img = _make_synthetic_image()
+    svg, stats = vectorize_tesselisk(img, TesseliskOptions(merge_delta_e=4.5, bridge_radius=6, residual_passes=2))
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg")
+    assert stats["engine"] == "tesselisk"
+    assert stats["paths"] > 0
+    assert stats["colors"] >= 2
+    group_ids = [el.attrib.get("id") for el in root if el.tag.endswith("g")]
+    assert len(group_ids) >= 1
+
+    # Cutout (disjoint fabrication) mode
+    svg_cut, stats_cut = vectorize_tesselisk(img, TesseliskOptions(cutout=True))
+    assert ET.fromstring(svg_cut).tag.endswith("svg")
+    assert stats_cut["cutout"] is True
+    assert stats_cut["paths"] > 0
+
+    # Masked & empty-mask handling + fast preview
+    mask = np.zeros((160, 160), dtype=bool)
+    cv2.circle(mask.view(np.uint8), (80, 80), 48, 1, -1)
+    svg_m, stats_m = vectorize_tesselisk(img, TesseliskOptions(), fg_mask=mask)
+    assert ET.fromstring(svg_m).tag.endswith("svg")
+    assert stats_m["paths"] > 0
+
+    empty = np.zeros((160, 160), dtype=bool)
+    _, stats_empty = vectorize_tesselisk(img, TesseliskOptions(), fg_mask=empty)
+    assert stats_empty["paths"] == 0
+
+    prev = preview_tesselisk(img, TesseliskOptions())
+    assert prev.shape == img.shape and prev.dtype == np.uint8
+
+
+def test_tesselisk_amodal_bridging_and_crack_edge() -> None:
+    import cv2
+
+    # Verify crack-edge contour preserves exact 10x10 area (100.0 vs OpenCV findContours 81.0)
+    sq = np.zeros((20, 20), dtype=np.uint8)
+    sq[5:15, 5:15] = 255
+    loops = _extract_crack_edge_contours(sq)
+    assert len(loops) == 1
+    pts = loops[0]
+    area = 0.5 * abs(float(np.sum(pts[:, 0] * np.roll(pts[:, 1], -1) - np.roll(pts[:, 0], -1) * pts[:, 1])))
+    assert abs(area - 100.0) < 1e-6
+
+    # Synthetic occluded scene: teal rectangle bisected by a 5px dark strap + 2px yellow highlight
+    scene = np.full((140, 180, 3), 255, dtype=np.uint8)
+    cv2.rectangle(scene, (25, 25), (155, 115), (155, 150, 20), -1)  # BGR teal
+    cv2.line(scene, (45, 25), (135, 115), (70, 35, 25), 5)  # 5px dark navy diagonal strap
+    cv2.circle(scene, (90, 70), 8, (65, 85, 240), -1)  # BGR coral dot
+    cv2.line(scene, (60, 42), (110, 92), (40, 220, 255), 2)  # 2px yellow highlight
+
+    svg, stats = vectorize_tesselisk(
+        scene,
+        TesseliskOptions(merge_delta_e=4.5, bridge_radius=7, residual_passes=2, residual_delta_e=4.5),
+    )
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg")
+    assert stats["paths"] >= 3
+    # Confirm teal base was bridged into layer-1-base
+    base_groups = [el for el in root if el.tag.endswith("g") and el.attrib.get("id") == "layer-1-base"]
+    assert len(base_groups) == 1 and len(list(base_groups[0])) >= 1
 
 
 def test_segmenter_status_and_preprocess() -> None:
@@ -408,6 +479,8 @@ if __name__ == "__main__":
     test_stringart_engine_valid_svg()
     test_masked_gremlin_and_floodfill()
     test_vectorize_layers_grouped_svg()
+    test_tesselisk_engine_valid_svg()
+    test_tesselisk_amodal_bridging_and_crack_edge()
     test_segmenter_status_and_preprocess()
     test_cv_backend_prompt_box_and_auto_segment()
     test_mobilesam_nonsquare_alignment()

@@ -22,6 +22,7 @@ from svgder.engines.floodfill import FloodFillOptions, preview_floodfill, vector
 from svgder.engines.gremlin import GremlinOptions, preview_gremlin, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
 from svgder.engines.stringart import StringArtOptions, vectorize_stringart
+from svgder.engines.tesselisk import TesseliskOptions, preview_tesselisk, vectorize_tesselisk
 from svgder.engines.unlimited_svg import (
     UnlimitedSVGOptions,
     is_unlimited_svg_available,
@@ -118,7 +119,7 @@ def _prepare_work_image(
         if decoded.shape != (h, w):
             decoded = cv2.resize(decoded, (w, h), interpolation=cv2.INTER_NEAREST)
         fg_mask_bool = decoded > 0
-        if mode not in ("gremlin", "floodfill"):
+        if mode not in ("gremlin", "floodfill", "tesselisk"):
             work_img = np.full_like(img, 255)
             work_img[fg_mask_bool] = img[fg_mask_bool]
     return img, work_img, fg_mask_bool
@@ -151,6 +152,11 @@ async def api_vectorize(
     string_color: str = Form(default="color"),
     string_crop: str = Form(default="rect"),
     string_opacity: float = Form(default=0.30),
+    tesselisk_merge_de: float = Form(default=5.5),
+    tesselisk_bridge_radius: int = Form(default=4),
+    tesselisk_residual_passes: int = Form(default=0),
+    tesselisk_residual_de: float = Form(default=5.5),
+    tesselisk_cutout: bool = Form(default=False),
     max_new_tokens: int = Form(default=8192),
     mask_png_b64: str = Form(default=""),
 ) -> JSONResponse:
@@ -219,6 +225,21 @@ async def api_vectorize(
                 crop=string_crop if string_crop in ("rect", "circle") else "rect",  # type: ignore[arg-type]
                 line_opacity=max(0.05, min(1.0, string_opacity)),
             ),
+        )
+    elif mode == "tesselisk":
+        svg, stats = vectorize_tesselisk(
+            img,
+            TesseliskOptions(
+                merge_delta_e=max(1.0, min(20.0, tesselisk_merge_de)),
+                bridge_radius=max(0, min(24, tesselisk_bridge_radius)),
+                residual_passes=max(0, min(5, tesselisk_residual_passes)),
+                residual_delta_e=max(1.5, min(20.0, tesselisk_residual_de)),
+                tolerance=max(0.2, min(5.0, tolerance)),
+                background="transparent" if fg_mask_bool is not None else background,  # type: ignore[arg-type]
+                ink_on_top=ink_on_top,
+                cutout=tesselisk_cutout,
+            ),
+            fg_mask=fg_mask_bool,
         )
     elif mode == "unlimited_svg":
         try:
@@ -367,6 +388,16 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
         max_stroke_width=max(2.0, min(30.0, float(opts_in.get("flood_max_stroke", 12.0)))),
         detect_strokes=bool(opts_in.get("flood_detect_strokes", True)),
     )
+    tesselisk_opts = TesseliskOptions(
+        merge_delta_e=max(1.0, min(20.0, float(opts_in.get("tesselisk_merge_de", 4.5)))),
+        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 6)))),
+        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 2)))),
+        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 5.0)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        background="transparent",
+        ink_on_top=bool(opts_in.get("ink_on_top", True)),
+        cutout=bool(opts_in.get("tesselisk_cutout", False)),
+    )
 
     combined_svg, combined_stats = vectorize_layers(
         sess.image_bgr,
@@ -374,6 +405,7 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
         mode=mode,
         gremlin_options=gremlin_opts,
         floodfill_options=flood_opts,
+        tesselisk_options=tesselisk_opts,
         include_remainder=include_remainder,
     )
 
@@ -388,6 +420,7 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
                 mode=mode,
                 gremlin_options=gremlin_opts,
                 floodfill_options=flood_opts,
+                tesselisk_options=tesselisk_opts,
                 include_remainder=False,
             )
             detail_info = single_stats["layer_details"][0] if single_stats.get("layer_details") else {"id": spec.name, "paths": 0}
@@ -455,6 +488,9 @@ async def api_preview(
     string_color: str = Form(default="color"),
     string_crop: str = Form(default="rect"),
     string_opacity: float = Form(default=0.30),
+    tesselisk_merge_de: float = Form(default=5.5),
+    tesselisk_bridge_radius: int = Form(default=6),
+    tesselisk_cutout: bool = Form(default=False),
 ) -> JSONResponse:
     if file is not None:
         raw = await file.read()
@@ -537,6 +573,21 @@ async def api_preview(
                 work_size=160,
             ),
         )
+    elif mode == "tesselisk":
+        scaled_min_area = max(3.0, 12.0 * (scale * scale))
+        prev_bgr = preview_tesselisk(
+            small,
+            TesseliskOptions(
+                merge_delta_e=max(1.0, min(20.0, tesselisk_merge_de)),
+                min_area=scaled_min_area,
+                rgf_sigma=max(0.6, 1.8 * scale),
+                bridge_radius=max(0, int(round(tesselisk_bridge_radius * scale))),
+                background=background,  # type: ignore[arg-type]
+                ink_on_top=ink_on_top,
+                cutout=tesselisk_cutout,
+            ),
+        )
+        svg = _wrap_raster_preview_svg(prev_bgr, orig_w, orig_h)
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported mode: {mode}")
 
@@ -669,6 +720,61 @@ async def api_autotune(
         slines = int(np.clip(800 + lap_var * 0.45, 800, 2200))
         slines = int(round(slines / 100.0) * 100)
         params = {"string_lines": slines, "string_ring_scale": 3.0}
+    elif mode == "tesselisk":
+        from svgder.engines.tesselisk import _run_stages_0_to_2
+
+        scaled_min_area = max(3.0, 12.0 * (scale * scale))
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        lap_var = float(np.var(cv2.Laplacian(gray, cv2.CV_32F)[fg_mask]))
+        # Tighter residual threshold for crisp graphics, slightly relaxed for noisy/textured photos
+        est_res_de = 4.0 if lap_var < 500.0 else (4.8 if lap_var < 1400.0 else 5.5)
+
+        def _eval_tesselisk_cfg(merge_de: float, bridge_r: int) -> float:
+            opts_cand = TesseliskOptions(
+                merge_delta_e=merge_de,
+                min_area=scaled_min_area,
+                rgf_sigma=max(0.6, 1.8 * scale),
+                bridge_radius=max(0, int(round(bridge_r * scale))),
+                background=background,  # type: ignore[arg-type]
+                ink_on_top=ink_on_top,
+            )
+            _, _, _, bg_hex, comps, draw_order = _run_stages_0_to_2(small, opts_cand)
+            sh, sw = small.shape[:2]
+            if bg_hex and bg_hex.startswith("#") and len(bg_hex) == 7:
+                hv = bg_hex.lstrip("#")
+                bg_c = (int(hv[4:6], 16), int(hv[2:4], 16), int(hv[0:2], 16))
+            else:
+                bg_c = (255, 255, 255)
+            prev = np.empty((sh, sw, 3), dtype=np.uint8)
+            prev[:] = bg_c
+            for idx in draw_order:
+                c = comps[idx]
+                cx, cy, cw, ch = c.bbox
+                prev[cy : cy + ch, cx : cx + cw][c.local_mask > 0] = (c.rgb[2], c.rgb[1], c.rgb[0])
+            diff_pct = _norm_mae_pct(small[fg_mask], prev[fg_mask]) if np.any(fg_mask) else _norm_mae_pct(small, prev)
+            return diff_pct + 0.14 * float(np.sqrt(max(1, len(comps))))
+
+        best_loss = 1e9
+        best_merge = 5.0
+        for merge_de in (4.0, 5.0, 6.5, 8.0):
+            loss = _eval_tesselisk_cfg(merge_de, 4)
+            if loss < best_loss:
+                best_loss = loss
+                best_merge = merge_de
+
+        best_bridge = 4
+        for bridge_r in (2, 4, 6):
+            loss = _eval_tesselisk_cfg(best_merge, bridge_r)
+            if loss < best_loss:
+                best_loss = loss
+                best_bridge = bridge_r
+
+        params = {
+            "tesselisk_merge_de": best_merge,
+            "tesselisk_bridge_radius": best_bridge,
+            "tesselisk_residual_passes": 0,
+            "tesselisk_residual_de": est_res_de,
+        }
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported mode: {mode}")
 
@@ -846,6 +952,16 @@ def api_vectorize_layers(payload: dict = Body(...)) -> JSONResponse:
         max_stroke_width=max(2.0, min(30.0, float(opts_in.get("flood_max_stroke", 12.0)))),
         detect_strokes=bool(opts_in.get("flood_detect_strokes", True)),
     )
+    tesselisk_opts = TesseliskOptions(
+        merge_delta_e=max(1.0, min(20.0, float(opts_in.get("tesselisk_merge_de", 4.5)))),
+        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 6)))),
+        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 2)))),
+        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 5.0)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        background="transparent",
+        ink_on_top=bool(opts_in.get("ink_on_top", True)),
+        cutout=bool(opts_in.get("tesselisk_cutout", False)),
+    )
 
     svg, stats = vectorize_layers(
         sess.image_bgr,
@@ -853,6 +969,7 @@ def api_vectorize_layers(payload: dict = Body(...)) -> JSONResponse:
         mode=mode,
         gremlin_options=gremlin_opts,
         floodfill_options=flood_opts,
+        tesselisk_options=tesselisk_opts,
         include_remainder=include_remainder,
     )
     stats["elapsed_ms"] = round((time.perf_counter() - t0) * 1000)
@@ -989,6 +1106,16 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
         max_stroke_width=max(2.0, min(30.0, float(opts_in.get("flood_max_stroke", 12.0)))),
         detect_strokes=bool(opts_in.get("flood_detect_strokes", True)),
     )
+    tesselisk_opts = TesseliskOptions(
+        merge_delta_e=max(1.0, min(20.0, float(opts_in.get("tesselisk_merge_de", 4.5)))),
+        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 6)))),
+        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 2)))),
+        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 5.0)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        background="transparent",
+        ink_on_top=bool(opts_in.get("ink_on_top", True)),
+        cutout=bool(opts_in.get("tesselisk_cutout", False)),
+    )
 
     combined_svg, combined_stats = vectorize_layers(
         sess.image_bgr,
@@ -996,6 +1123,7 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
         mode=mode,
         gremlin_options=gremlin_opts,
         floodfill_options=flood_opts,
+        tesselisk_options=tesselisk_opts,
         include_remainder=include_remainder,
     )
 
@@ -1010,6 +1138,7 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
                 mode=mode,
                 gremlin_options=gremlin_opts,
                 floodfill_options=flood_opts,
+                tesselisk_options=tesselisk_opts,
                 include_remainder=False,
             )
             detail_info = single_stats["layer_details"][0] if single_stats.get("layer_details") else {"id": spec.name, "paths": 0}
