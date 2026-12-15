@@ -342,6 +342,45 @@ def test_segformer_and_yoloe_backends_status_and_pipeline():
     assert np.count_nonzero(clicked) > 0
 
 
+def test_param_matrix_spritesheet_islands() -> None:
+    import tempfile
+    from pathlib import Path
+    import cv2
+    from svgder.matrix import extract_foreground_islands, format_markdown_summary, run_matrix, write_csv_report
+
+    # Synthetic 240x240 spritesheet (>85% plain white background, two 40x40 colored sprites)
+    sheet = np.full((240, 240, 3), 255, dtype=np.uint8)
+    cv2.rectangle(sheet, (30, 30), (70, 70), (40, 90, 220), -1)
+    cv2.circle(sheet, (170, 170), 22, (200, 140, 30), -1)
+
+    targets = extract_foreground_islands(sheet, crop_islands=False, base_name="sheet")
+    assert len(targets) == 1
+    assert targets[0].is_spritesheet is True
+    assert targets[0].fg_fraction < 0.25
+
+    cropped = extract_foreground_islands(sheet, crop_islands=True, max_islands=4, base_name="sheet")
+    assert len(cropped) == 2
+
+    with tempfile.TemporaryDirectory() as tmp:
+        img_path = Path(tmp) / "sheet.png"
+        csv_path = Path(tmp) / "matrix.csv"
+        cv2.imwrite(str(img_path), sheet)
+        rows = run_matrix(
+            [img_path],
+            engines=["gremlin", "tesselisk"],
+            quick=True,
+            max_dim=240,
+            pause_ms=0,
+            verbose=False,
+        )
+        assert len(rows) > 0
+        assert all("fg_diff_pct" in r and "elems" in r for r in rows)
+        write_csv_report(rows, csv_path)
+        assert csv_path.is_file() and csv_path.stat().st_size > 0
+        md = format_markdown_summary(rows)
+        assert "| sheet.png |" in md
+
+
 def test_unlimited_svg_status_and_mocked_engine():
     import tempfile
     from unittest import mock
@@ -485,6 +524,7 @@ if __name__ == "__main__":
     test_cv_backend_prompt_box_and_auto_segment()
     test_mobilesam_nonsquare_alignment()
     test_segformer_and_yoloe_backends_status_and_pipeline()
+    test_param_matrix_spritesheet_islands()
     test_unlimited_svg_status_and_mocked_engine()
     test_unlimited_svg_streaming()
     print("All SVGder tests passed!")
