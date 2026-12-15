@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 import importlib.util
 import os
@@ -9,6 +10,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 import threading
+import time
 from typing import Literal
 import xml.etree.ElementTree as ET
 
@@ -327,6 +329,31 @@ def _prepare_padded_image(image_bgr: np.ndarray, canvas_size: int, pad_color: tu
     )
 
 
+def _finalize_svg(
+    raw_output: object,
+    tmp_path: Path,
+    orig_w: int,
+    orig_h: int,
+    opts: UnlimitedSVGOptions,
+) -> str:
+    """Extract, repair, and optionally crop the generated SVG markup."""
+    svg = _extract_svg_markup(raw_output, tmp_path)
+    if opts.crop_to_aspect:
+        svg = _adjust_viewbox_for_padding(svg, orig_w, orig_h, opts.canvas_size)
+    return svg
+
+
+def _build_stats(svg: str, device: str, opts: UnlimitedSVGOptions) -> dict:
+    """Build standard telemetry stats dictionary for Unlimited SVG output."""
+    return {
+        "engine": "unlimited_svg",
+        "paths": _count_svg_elements(svg),
+        "device": device,
+        "max_new_tokens": int(opts.max_new_tokens),
+        "canvas_size": opts.canvas_size,
+    }
+
+
 def vectorize_unlimited_svg(
     image_bgr: np.ndarray,
     options: UnlimitedSVGOptions | None = None,
@@ -374,17 +401,110 @@ def vectorize_unlimited_svg(
             finally:
                 model.generate = orig_generate
 
-        svg = _extract_svg_markup(raw_output, tmp_path)
+        svg = _finalize_svg(raw_output, tmp_path, w, h, opts)
 
-    if opts.crop_to_aspect:
-        svg = _adjust_viewbox_for_padding(svg, w, h, opts.canvas_size)
+    return svg, _build_stats(svg, device, opts)
 
-    paths_count = _count_svg_elements(svg)
-    stats = {
-        "engine": "unlimited_svg",
-        "paths": paths_count,
-        "device": device,
-        "max_new_tokens": int(opts.max_new_tokens),
-        "canvas_size": opts.canvas_size,
-    }
-    return svg, stats
+
+def stream_unlimited_svg(
+    image_bgr: np.ndarray,
+    options: UnlimitedSVGOptions | None = None,
+    throttle_sec: float = 0.45,
+) -> Iterator[dict]:
+    """Stream throttled partial SVG previews during generation, then yield final result."""
+    opts = options or UnlimitedSVGOptions()
+    h, w = image_bgr.shape[:2]
+    model, tokenizer, device = _get_model_and_tokenizer(opts.quantize_4bit)
+
+    import torch
+    from transformers import TextIteratorStreamer
+
+    streamer = TextIteratorStreamer(
+        tokenizer,
+        skip_prompt=True,
+        skip_special_tokens=True,
+    )
+    orig_generate = model.generate
+
+    def _streaming_generate(*args, **kwargs):
+        kwargs.pop("temperature", None)
+        kwargs.update(
+            max_new_tokens=max(512, min(32768, int(opts.max_new_tokens))),
+            no_repeat_ngram_size=0,
+            do_sample=False,
+            repetition_penalty=1,
+            streamer=streamer,
+        )
+        return orig_generate(*args, **kwargs)
+
+    padded = _prepare_padded_image(image_bgr, opts.canvas_size, opts.pad_color)
+
+    with TemporaryDirectory() as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        input_path = tmp_path / "input.png"
+        padded.save(input_path)
+
+        result_holder: dict[str, object] = {}
+        error_holder: list[BaseException] = []
+        t0 = time.perf_counter()
+
+        def _worker() -> None:
+            with _MODEL_LOCK:
+                model.generate = _streaming_generate
+                try:
+                    with torch.inference_mode():
+                        result_holder["raw"] = model.infer(
+                            tokenizer,
+                            prompt="<image> SVG:",
+                            image_file=str(input_path),
+                            output_path=str(tmp_path),
+                            base_size=opts.canvas_size,
+                            image_size=opts.canvas_size,
+                            crop_mode=False,
+                            eval_mode=True,
+                        )
+                except BaseException as exc:  # noqa: BLE001
+                    error_holder.append(exc)
+                    # Unblock streamer iterator if infer fails before generate() starts
+                    try:
+                        streamer.end()
+                    except Exception:  # noqa: BLE001
+                        pass
+                finally:
+                    model.generate = orig_generate
+
+        thread = threading.Thread(target=_worker, daemon=True)
+        thread.start()
+
+        buffer_parts: list[str] = []
+        last_emit = 0.0
+        for chunk in streamer:
+            buffer_parts.append(chunk)
+            if ">" not in chunk:
+                continue
+            now = time.monotonic()
+            if now - last_emit < throttle_sec:
+                continue
+            partial = _repair_truncated_svg("".join(buffer_parts))
+            if partial is None:
+                continue
+            if opts.crop_to_aspect:
+                partial = _adjust_viewbox_for_padding(partial, w, h, opts.canvas_size)
+            last_emit = now
+            yield {
+                "type": "progress",
+                "svg": partial,
+                "paths": _count_svg_elements(partial),
+                "elapsed_ms": round((time.perf_counter() - t0) * 1000),
+            }
+
+        thread.join()
+        if error_holder:
+            raise error_holder[0]
+
+        svg = _finalize_svg(result_holder.get("raw"), tmp_path, w, h, opts)
+        yield {
+            "type": "done",
+            "svg": svg,
+            "stats": _build_stats(svg, device, opts),
+        }

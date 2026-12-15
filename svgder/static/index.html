@@ -149,6 +149,11 @@
       color: var(--text);
       border: 1px solid var(--border);
     }
+    .btn.secondary.toggle-on {
+      border-color: var(--accent2);
+      color: var(--accent2);
+      background: #1a2d28;
+    }
     .btn:disabled { opacity: 0.5; cursor: wait; }
     .stats {
       font-size: 0.78rem;
@@ -572,6 +577,7 @@
     <div style="display:flex; gap:8px;">
       <button class="btn" id="convertBtn" style="flex:2;">Vectorize Image</button>
       <button class="btn secondary" id="autoTuneBtn" style="flex:1;" title="Sweep parameters on fast preview to find best balance">Auto-Tune</button>
+      <button class="btn secondary hidden" id="streamToggleBtn" style="flex:1;" title="Stream progressive SVG drawing while generating (~450ms throttle)" aria-pressed="false">Stream: Off</button>
     </div>
     <div style="display:flex; gap:8px; align-items:center;">
       <select id="benchPreset" style="flex:1; margin-top:0; font-size:0.78rem;" title="Parameter preset for Benchmark All">
@@ -1016,7 +1022,18 @@
       $("floodSearchControls").classList.toggle("hidden", currentMode !== "floodfill");
       $("stringArtControls").classList.toggle("hidden", currentMode !== "stringart");
       $("unlimitedSvgControls").classList.toggle("hidden", currentMode !== "unlimited_svg");
+      $("autoTuneBtn").classList.toggle("hidden", currentMode === "unlimited_svg");
+      $("streamToggleBtn").classList.toggle("hidden", currentMode !== "unlimited_svg");
     }
+
+    let unlimitedStreamEnabled = false;
+    $("streamToggleBtn").addEventListener("click", () => {
+      unlimitedStreamEnabled = !unlimitedStreamEnabled;
+      const btn = $("streamToggleBtn");
+      btn.textContent = unlimitedStreamEnabled ? "Stream: On" : "Stream: Off";
+      btn.setAttribute("aria-pressed", String(unlimitedStreamEnabled));
+      btn.classList.toggle("toggle-on", unlimitedStreamEnabled);
+    });
 
     async function refreshUnlimitedSvgStatus() {
       const el = $("unlimitedSvgStatus");
@@ -1398,18 +1415,72 @@
         fd.append("string_opacity", $("stringOpacity").value);
         fd.append("max_new_tokens", $("maxNewTokens").value);
 
-        const res = await fetch("/api/vectorize", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Vectorization failed");
+        if (currentMode === "unlimited_svg" && unlimitedStreamEnabled) {
+          const data = await streamUnlimitedVectorize(fd);
+          svgCache.set(cacheKey, data);
+          applyVectorResult(data, false);
+        } else {
+          const res = await fetch("/api/vectorize", { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Vectorization failed");
 
-        svgCache.set(cacheKey, data);
-        applyVectorResult(data, false);
+          svgCache.set(cacheKey, data);
+          applyVectorResult(data, false);
+        }
       } catch (err) {
         alert(err.message);
       } finally {
         btn.disabled = false;
         btn.textContent = "Vectorize Image";
       }
+    }
+
+    async function streamUnlimitedVectorize(fd) {
+      const res = await fetch("/api/vectorize/stream", { method: "POST", body: fd });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || "Streaming vectorization failed");
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let switchedView = false;
+      let finalPayload = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let idx;
+        while ((idx = buffer.indexOf("\n\n")) !== -1) {
+          const frame = buffer.slice(0, idx);
+          buffer = buffer.slice(idx + 2);
+          for (const line of frame.split("\n")) {
+            if (!line.startsWith("data: ")) continue;
+            const evt = JSON.parse(line.slice(6));
+            if (evt.type === "progress") {
+              $("svgContainer").innerHTML = evt.svg;
+              $("stEngine").textContent = "unlimited_svg (streaming)";
+              $("stTime").textContent = `${evt.elapsed_ms} ms`;
+              $("stElems").textContent = evt.paths ?? "—";
+              $("stSize").textContent = `${(evt.svg.length / 1024).toFixed(1)} KB`;
+              $("stDiff").textContent = "…";
+              if (!switchedView && currentView === "raster") {
+                switchedView = true;
+                document.querySelector('.pill[data-view="split"]').click();
+              }
+            } else if (evt.type === "done") {
+              finalPayload = { svg: evt.svg, stats: evt.stats };
+            } else if (evt.type === "error") {
+              throw new Error(evt.detail || "Streaming vectorization failed");
+            }
+          }
+        }
+      }
+      if (!finalPayload) {
+        throw new Error("Stream ended before final SVG was received.");
+      }
+      return finalPayload;
     }
 
     $("convertBtn").addEventListener("click", () => runVectorize(true));

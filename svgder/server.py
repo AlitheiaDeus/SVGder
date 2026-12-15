@@ -11,7 +11,7 @@ import zipfile
 
 import cv2
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import numpy as np
 import uvicorn
@@ -25,6 +25,7 @@ from svgder.engines.stringart import StringArtOptions, vectorize_stringart
 from svgder.engines.unlimited_svg import (
     UnlimitedSVGOptions,
     is_unlimited_svg_available,
+    stream_unlimited_svg,
     vectorize_unlimited_svg,
 )
 from svgder.layers import LayerSpec, SUPPORTED_LAYER_MODES, vectorize_layers
@@ -88,6 +89,41 @@ def get_sample() -> FileResponse:
     return FileResponse(sample, media_type="image/jpeg")
 
 
+def _prepare_work_image(
+    raw_bytes: bytes | None,
+    use_sample: bool,
+    mask_png_b64: str,
+    mode: str,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """Load input image and apply optional foreground mask for non-mask-aware engines."""
+    if raw_bytes is not None:
+        img = _decode_image_bytes(raw_bytes)
+    elif use_sample:
+        sample = WORKSPACE_ROOT / "Ramapillar.jpeg"
+        if not sample.exists():
+            raise HTTPException(status_code=404, detail="Ramapillar.jpeg not found.")
+        img = cv2.imread(str(sample), cv2.IMREAD_COLOR)
+    else:
+        raise HTTPException(status_code=400, detail="Provide an image file or set use_sample=true.")
+
+    fg_mask_bool: np.ndarray | None = None
+    work_img = img
+    if mask_png_b64.strip():
+        raw_mask = base64.b64decode(mask_png_b64.strip())
+        arr = np.frombuffer(raw_mask, dtype=np.uint8)
+        decoded = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+        if decoded is None:
+            raise HTTPException(status_code=400, detail="Invalid mask_png_b64.")
+        h, w = img.shape[:2]
+        if decoded.shape != (h, w):
+            decoded = cv2.resize(decoded, (w, h), interpolation=cv2.INTER_NEAREST)
+        fg_mask_bool = decoded > 0
+        if mode not in ("gremlin", "floodfill"):
+            work_img = np.full_like(img, 255)
+            work_img[fg_mask_bool] = img[fg_mask_bool]
+    return img, work_img, fg_mask_bool
+
+
 @app.post("/api/vectorize")
 async def api_vectorize(
     file: UploadFile | None = File(default=None),
@@ -118,32 +154,8 @@ async def api_vectorize(
     max_new_tokens: int = Form(default=8192),
     mask_png_b64: str = Form(default=""),
 ) -> JSONResponse:
-    if file is not None:
-        raw = await file.read()
-        img = _decode_image_bytes(raw)
-    elif use_sample:
-        sample = WORKSPACE_ROOT / "Ramapillar.jpeg"
-        if not sample.exists():
-            raise HTTPException(status_code=404, detail="Ramapillar.jpeg not found.")
-        img = cv2.imread(str(sample), cv2.IMREAD_COLOR)
-    else:
-        raise HTTPException(status_code=400, detail="Provide an image file or set use_sample=true.")
-
-    fg_mask_bool: np.ndarray | None = None
-    work_img = img
-    if mask_png_b64.strip():
-        raw_mask = base64.b64decode(mask_png_b64.strip())
-        arr = np.frombuffer(raw_mask, dtype=np.uint8)
-        decoded = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
-        if decoded is None:
-            raise HTTPException(status_code=400, detail="Invalid mask_png_b64.")
-        h, w = img.shape[:2]
-        if decoded.shape != (h, w):
-            decoded = cv2.resize(decoded, (w, h), interpolation=cv2.INTER_NEAREST)
-        fg_mask_bool = decoded > 0
-        if mode not in ("gremlin", "floodfill"):
-            work_img = np.full_like(img, 255)
-            work_img[fg_mask_bool] = img[fg_mask_bool]
+    raw = await file.read() if file is not None else None
+    img, work_img, fg_mask_bool = _prepare_work_image(raw, use_sample, mask_png_b64, mode)
 
     t0 = time.perf_counter()
     if mode == "gremlin":
@@ -224,6 +236,40 @@ async def api_vectorize(
     stats["elapsed_ms"] = round((time.perf_counter() - t0) * 1000)
     stats["bytes"] = len(svg.encode("utf-8"))
     return JSONResponse({"svg": svg, "stats": stats})
+
+
+@app.post("/api/vectorize/stream")
+async def api_vectorize_stream(
+    file: UploadFile | None = File(default=None),
+    use_sample: bool = Form(default=False),
+    mode: str = Form(default="unlimited_svg"),
+    max_new_tokens: int = Form(default=8192),
+    mask_png_b64: str = Form(default=""),
+) -> StreamingResponse:
+    if mode != "unlimited_svg":
+        raise HTTPException(status_code=400, detail="Streaming is only supported for unlimited_svg mode.")
+
+    raw = await file.read() if file is not None else None
+    _, work_img, _ = _prepare_work_image(raw, use_sample, mask_png_b64, mode)
+    opts = UnlimitedSVGOptions(max_new_tokens=max(512, min(32768, max_new_tokens)))
+
+    def _event_stream():
+        t0 = time.perf_counter()
+        try:
+            for event in stream_unlimited_svg(work_img, opts):
+                if event["type"] == "done":
+                    stats = event["stats"]
+                    stats["elapsed_ms"] = round((time.perf_counter() - t0) * 1000)
+                    stats["bytes"] = len(event["svg"].encode("utf-8"))
+                yield f"data: {json.dumps(event)}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)})}\n\n"
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/segment/auto")
@@ -812,6 +858,40 @@ def api_vectorize_layers(payload: dict = Body(...)) -> JSONResponse:
     stats["elapsed_ms"] = round((time.perf_counter() - t0) * 1000)
     stats["bytes"] = len(svg.encode("utf-8"))
     return JSONResponse({"svg": svg, "stats": stats})
+
+
+@app.post("/api/vectorize/stream")
+async def api_vectorize_stream(
+    file: UploadFile | None = File(default=None),
+    use_sample: bool = Form(default=False),
+    mode: str = Form(default="unlimited_svg"),
+    max_new_tokens: int = Form(default=8192),
+    mask_png_b64: str = Form(default=""),
+) -> StreamingResponse:
+    if mode != "unlimited_svg":
+        raise HTTPException(status_code=400, detail="Streaming is only supported for unlimited_svg mode.")
+
+    raw = await file.read() if file is not None else None
+    _, work_img, _ = _prepare_work_image(raw, use_sample, mask_png_b64, mode)
+    opts = UnlimitedSVGOptions(max_new_tokens=max(512, min(32768, max_new_tokens)))
+
+    def _event_stream():
+        t0 = time.perf_counter()
+        try:
+            for event in stream_unlimited_svg(work_img, opts):
+                if event["type"] == "done":
+                    stats = event["stats"]
+                    stats["elapsed_ms"] = round((time.perf_counter() - t0) * 1000)
+                    stats["bytes"] = len(event["svg"].encode("utf-8"))
+                yield f"data: {json.dumps(event)}\n\n"
+        except Exception as exc:  # noqa: BLE001
+            yield f"data: {json.dumps({'type': 'error', 'detail': str(exc)})}\n\n"
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/segment/auto")

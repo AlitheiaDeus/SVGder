@@ -318,6 +318,86 @@ def test_unlimited_svg_status_and_mocked_engine():
     assert repaired_root.tag.endswith("svg")
 
 
+def test_unlimited_svg_streaming():
+    import queue
+    import sys
+    import types
+    from unittest import mock
+    import svgder.engines.unlimited_svg as usvg
+
+    class _FakeStreamer:
+        def __init__(self, *args, **kwargs):
+            self._q: queue.Queue[str | None] = queue.Queue()
+
+        def push(self, text: str) -> None:
+            self._q.put(text)
+
+        def end(self) -> None:
+            self._q.put(None)
+
+        def __iter__(self):
+            while True:
+                item = self._q.get()
+                if item is None:
+                    break
+                yield item
+
+    class _FakeStreamingModel:
+        def generate(self, *args, **kwargs):
+            streamer = kwargs["streamer"]
+            streamer.push('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048">')
+            streamer.push('<circle cx="1024" cy="1024" r="300" fill="#ff6fb5"/>')
+            streamer.push('<rect x="10" y="10" width="20" height="20" fill="#50fa7b"/>')
+            streamer.push("</svg>")
+            streamer.end()
+
+        def infer(self, tokenizer, prompt, image_file, output_path, **kwargs):
+            self.generate(streamer=self._active_streamer) if hasattr(self, "_active_streamer") else self.generate()
+            return (
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048">'
+                '<circle cx="1024" cy="1024" r="300" fill="#ff6fb5"/>'
+                '<rect x="10" y="10" width="20" height="20" fill="#50fa7b"/>'
+                "</svg>"
+            )
+
+    fake_model = _FakeStreamingModel()
+    # Patch generate so infer() triggers the monkey-patched model.generate
+    def _infer(tokenizer, prompt, image_file, output_path, **kwargs):
+        fake_model.generate()
+        return (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 2048">'
+            '<circle cx="1024" cy="1024" r="300" fill="#ff6fb5"/>'
+            '<rect x="10" y="10" width="20" height="20" fill="#50fa7b"/>'
+            "</svg>"
+        )
+
+    fake_model.infer = _infer  # type: ignore[method-assign]
+    fake_transformers = types.ModuleType("transformers")
+    fake_transformers.TextIteratorStreamer = _FakeStreamer  # type: ignore[attr-defined]
+    fake_torch = types.ModuleType("torch")
+    fake_torch.inference_mode = mock.MagicMock  # type: ignore[attr-defined]
+
+    img = np.full((120, 240, 3), 255, dtype=np.uint8)
+    with (
+        mock.patch.dict(sys.modules, {"transformers": fake_transformers, "torch": fake_torch}),
+        mock.patch.object(usvg, "_get_model_and_tokenizer", return_value=(fake_model, object(), "cpu")),
+    ):
+        events = list(
+            usvg.stream_unlimited_svg(
+                img,
+                usvg.UnlimitedSVGOptions(max_new_tokens=4096),
+                throttle_sec=0.0,
+            )
+        )
+
+    progress_events = [e for e in events if e["type"] == "progress"]
+    done_events = [e for e in events if e["type"] == "done"]
+    assert len(progress_events) >= 1
+    assert len(done_events) == 1
+    assert ET.fromstring(progress_events[0]["svg"]).tag.endswith("svg")
+    assert done_events[0]["stats"]["paths"] == 2
+
+
 if __name__ == "__main__":
     test_curve_fitting_valid_path()
     test_gremlin_engine_valid_svg()
@@ -333,4 +413,5 @@ if __name__ == "__main__":
     test_mobilesam_nonsquare_alignment()
     test_segformer_and_yoloe_backends_status_and_pipeline()
     test_unlimited_svg_status_and_mocked_engine()
+    test_unlimited_svg_streaming()
     print("All SVGder tests passed!")
