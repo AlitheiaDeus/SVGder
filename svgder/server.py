@@ -152,10 +152,11 @@ async def api_vectorize(
     string_color: str = Form(default="color"),
     string_crop: str = Form(default="rect"),
     string_opacity: float = Form(default=0.30),
-    tesselisk_merge_de: float = Form(default=5.5),
+    tesselisk_merge_de: float = Form(default=4.5),
+    tesselisk_rgf_sigma: float = Form(default=0.75),
     tesselisk_bridge_radius: int = Form(default=4),
-    tesselisk_residual_passes: int = Form(default=0),
-    tesselisk_residual_de: float = Form(default=5.5),
+    tesselisk_residual_passes: int = Form(default=1),
+    tesselisk_residual_de: float = Form(default=8.5),
     tesselisk_cutout: bool = Form(default=False),
     max_new_tokens: int = Form(default=8192),
     mask_png_b64: str = Form(default=""),
@@ -231,6 +232,7 @@ async def api_vectorize(
             img,
             TesseliskOptions(
                 merge_delta_e=max(1.0, min(20.0, tesselisk_merge_de)),
+                rgf_sigma=max(0.3, min(3.0, tesselisk_rgf_sigma)),
                 bridge_radius=max(0, min(24, tesselisk_bridge_radius)),
                 residual_passes=max(0, min(5, tesselisk_residual_passes)),
                 residual_delta_e=max(1.5, min(20.0, tesselisk_residual_de)),
@@ -390,9 +392,10 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
     )
     tesselisk_opts = TesseliskOptions(
         merge_delta_e=max(1.0, min(20.0, float(opts_in.get("tesselisk_merge_de", 4.5)))),
-        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 6)))),
-        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 2)))),
-        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 5.0)))),
+        rgf_sigma=max(0.3, min(3.0, float(opts_in.get("tesselisk_rgf_sigma", 0.75)))),
+        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 4)))),
+        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 1)))),
+        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 8.5)))),
         tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
         background="transparent",
         ink_on_top=bool(opts_in.get("ink_on_top", True)),
@@ -488,8 +491,9 @@ async def api_preview(
     string_color: str = Form(default="color"),
     string_crop: str = Form(default="rect"),
     string_opacity: float = Form(default=0.30),
-    tesselisk_merge_de: float = Form(default=5.5),
-    tesselisk_bridge_radius: int = Form(default=6),
+    tesselisk_merge_de: float = Form(default=4.5),
+    tesselisk_rgf_sigma: float = Form(default=0.75),
+    tesselisk_bridge_radius: int = Form(default=4),
     tesselisk_cutout: bool = Form(default=False),
 ) -> JSONResponse:
     if file is not None:
@@ -580,7 +584,7 @@ async def api_preview(
             TesseliskOptions(
                 merge_delta_e=max(1.0, min(20.0, tesselisk_merge_de)),
                 min_area=scaled_min_area,
-                rgf_sigma=max(0.6, 1.8 * scale),
+                rgf_sigma=max(0.4, tesselisk_rgf_sigma * max(0.7, scale)),
                 bridge_radius=max(0, int(round(tesselisk_bridge_radius * scale))),
                 background=background,  # type: ignore[arg-type]
                 ink_on_top=ink_on_top,
@@ -650,7 +654,9 @@ async def api_autotune(
         best_loss = 1e9
         best_c = 24
         scaled_min_area = max(2.0, 14.0 * (scale * scale))
-        for c in (12, 16, 20, 24, 28, 32):
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        lap_var = float(np.var(cv2.Laplacian(gray, cv2.CV_32F)[fg_mask]))
+        for c in (16, 20, 24, 32, 44):
             prev = preview_gremlin(
                 small,
                 GremlinOptions(
@@ -665,21 +671,24 @@ async def api_autotune(
             if loss < best_loss:
                 best_loss = loss
                 best_c = c
-        params = {"colors": best_c}
+        best_tol = 0.65 if lap_var > 350.0 else 0.80
+        params = {"colors": best_c, "tolerance": best_tol}
     elif mode == "floodfill":
         best_loss = 1e9
-        best_pair = (18, 28, 20)
-        for tol_v, edge_v in ((10, 22), (14, 26), (18, 28), (24, 34), (32, 42)):
-            scaled_area = max(3.0, 20.0 * (scale * scale))
+        fg_frac = float(np.mean(fg_mask))
+        rec_area = 12 if fg_frac < 0.65 else 18
+        best_pair = (14, 24, rec_area)
+        for tol_v, edge_v in ((10, 20), (14, 24), (18, 28), (26, 36)):
+            scaled_area = max(3.0, rec_area * (scale * scale))
             prev = preview_floodfill(
                 small,
                 FloodFillOptions(color_tolerance=float(tol_v), edge_sensitivity=float(edge_v), min_area=scaled_area),
             )
             diff_pct = _norm_mae_pct(small[fg_mask], prev[fg_mask]) if np.any(fg_mask) else _norm_mae_pct(small, prev)
-            loss = diff_pct + max(0.0, (20.0 - tol_v) * 0.05)
+            loss = diff_pct + max(0.0, (20.0 - tol_v) * 0.04)
             if loss < best_loss:
                 best_loss = loss
-                best_pair = (tol_v, edge_v, 20)
+                best_pair = (tol_v, edge_v, rec_area)
         params = {
             "flood_color_tol": best_pair[0],
             "flood_edge_sens": best_pair[1],
@@ -726,14 +735,13 @@ async def api_autotune(
         scaled_min_area = max(3.0, 12.0 * (scale * scale))
         gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
         lap_var = float(np.var(cv2.Laplacian(gray, cv2.CV_32F)[fg_mask]))
-        # Tighter residual threshold for crisp graphics, slightly relaxed for noisy/textured photos
-        est_res_de = 4.0 if lap_var < 500.0 else (4.8 if lap_var < 1400.0 else 5.5)
+        est_res_de = 8.0 if lap_var < 500.0 else 8.5
 
-        def _eval_tesselisk_cfg(merge_de: float, bridge_r: int) -> float:
+        def _eval_tesselisk_cfg(merge_de: float, rgf_sig: float, bridge_r: int) -> float:
             opts_cand = TesseliskOptions(
                 merge_delta_e=merge_de,
                 min_area=scaled_min_area,
-                rgf_sigma=max(0.6, 1.8 * scale),
+                rgf_sigma=max(0.4, rgf_sig * max(0.7, scale)),
                 bridge_radius=max(0, int(round(bridge_r * scale))),
                 background=background,  # type: ignore[arg-type]
                 ink_on_top=ink_on_top,
@@ -752,27 +760,31 @@ async def api_autotune(
                 cx, cy, cw, ch = c.bbox
                 prev[cy : cy + ch, cx : cx + cw][c.local_mask > 0] = (c.rgb[2], c.rgb[1], c.rgb[0])
             diff_pct = _norm_mae_pct(small[fg_mask], prev[fg_mask]) if np.any(fg_mask) else _norm_mae_pct(small, prev)
-            return diff_pct + 0.14 * float(np.sqrt(max(1, len(comps))))
+            return diff_pct + 0.12 * float(np.sqrt(max(1, len(comps))))
 
         best_loss = 1e9
-        best_merge = 5.0
-        for merge_de in (4.0, 5.0, 6.5, 8.0):
-            loss = _eval_tesselisk_cfg(merge_de, 4)
-            if loss < best_loss:
-                best_loss = loss
-                best_merge = merge_de
+        best_merge = 4.5
+        best_rgf = 0.75
+        for merge_de in (3.0, 4.0, 5.5, 7.0):
+            for rgf_sig in (0.6, 0.9):
+                loss = _eval_tesselisk_cfg(merge_de, rgf_sig, 4)
+                if loss < best_loss:
+                    best_loss = loss
+                    best_merge = merge_de
+                    best_rgf = rgf_sig
 
         best_bridge = 4
-        for bridge_r in (2, 4, 6):
-            loss = _eval_tesselisk_cfg(best_merge, bridge_r)
+        for bridge_r in (2, 4):
+            loss = _eval_tesselisk_cfg(best_merge, best_rgf, bridge_r)
             if loss < best_loss:
                 best_loss = loss
                 best_bridge = bridge_r
 
         params = {
             "tesselisk_merge_de": best_merge,
+            "tesselisk_rgf_sigma": best_rgf,
             "tesselisk_bridge_radius": best_bridge,
-            "tesselisk_residual_passes": 0,
+            "tesselisk_residual_passes": 1,
             "tesselisk_residual_de": est_res_de,
         }
     else:
@@ -954,9 +966,10 @@ def api_vectorize_layers(payload: dict = Body(...)) -> JSONResponse:
     )
     tesselisk_opts = TesseliskOptions(
         merge_delta_e=max(1.0, min(20.0, float(opts_in.get("tesselisk_merge_de", 4.5)))),
-        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 6)))),
-        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 2)))),
-        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 5.0)))),
+        rgf_sigma=max(0.3, min(3.0, float(opts_in.get("tesselisk_rgf_sigma", 0.75)))),
+        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 4)))),
+        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 1)))),
+        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 8.5)))),
         tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
         background="transparent",
         ink_on_top=bool(opts_in.get("ink_on_top", True)),
@@ -1108,9 +1121,10 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
     )
     tesselisk_opts = TesseliskOptions(
         merge_delta_e=max(1.0, min(20.0, float(opts_in.get("tesselisk_merge_de", 4.5)))),
-        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 6)))),
-        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 2)))),
-        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 5.0)))),
+        rgf_sigma=max(0.3, min(3.0, float(opts_in.get("tesselisk_rgf_sigma", 0.75)))),
+        bridge_radius=max(0, min(24, int(opts_in.get("tesselisk_bridge_radius", 4)))),
+        residual_passes=max(0, min(5, int(opts_in.get("tesselisk_residual_passes", 1)))),
+        residual_delta_e=max(1.5, min(20.0, float(opts_in.get("tesselisk_residual_de", 8.5)))),
         tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
         background="transparent",
         ink_on_top=bool(opts_in.get("ink_on_top", True)),

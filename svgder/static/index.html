@@ -608,14 +608,16 @@
     </div>
 
     <div class="control-group hidden" id="tesseliskControls">
-      <label>Color Merge ΔE <span id="tesseliskMergeVal">5.5</span></label>
-      <input type="range" id="tesseliskMergeDe" min="1.5" max="12.0" step="0.5" value="5.5" />
+      <label>Color Merge ΔE <span id="tesseliskMergeVal">4.5</span></label>
+      <input type="range" id="tesseliskMergeDe" min="1.5" max="12.0" step="0.5" value="4.5" />
+      <label>Detail Blur (σ) <span id="tesseliskRgfVal">0.75</span></label>
+      <input type="range" id="tesseliskRgfSigma" min="0.4" max="2.0" step="0.05" value="0.75" />
       <label>Amodal Bridge Radius <span id="tesseliskBridgeVal">4</span>px</label>
       <input type="range" id="tesseliskBridgeRadius" min="0" max="16" step="1" value="4" />
-      <label>Residual Passes <span id="tesseliskResPassVal">0</span></label>
-      <input type="range" id="tesseliskResidualPasses" min="0" max="4" step="1" value="0" />
-      <label>Residual ΔE Threshold <span id="tesseliskResDeVal">5.5</span></label>
-      <input type="range" id="tesseliskResidualDe" min="2.0" max="12.0" step="0.5" value="5.5" />
+      <label>Residual Passes <span id="tesseliskResPassVal">1</span></label>
+      <input type="range" id="tesseliskResidualPasses" min="0" max="4" step="1" value="1" />
+      <label>Residual ΔE Threshold <span id="tesseliskResDeVal">8.5</span></label>
+      <input type="range" id="tesseliskResidualDe" min="2.0" max="14.0" step="0.5" value="8.5" />
       <label>Curve Tolerance <span id="tesseliskTolVal">0.85</span>px</label>
       <input type="range" id="tesseliskTolerance" min="0.3" max="3.0" step="0.05" value="0.85" />
       <label>Background
@@ -857,7 +859,7 @@
         return `${sig}|stringart|${$("stringLines").value}|${$("stringPins").value}|${$("stringRingScale").value}|${$("stringColor").value}|${$("stringCrop").value}|${$("stringOpacity").value}`;
       }
       if (mode === "tesselisk") {
-        return `${sig}|tesselisk|${$("tesseliskMergeDe").value}|${$("tesseliskBridgeRadius").value}|${$("tesseliskResidualPasses").value}|${$("tesseliskResidualDe").value}|${$("tesseliskTolerance").value}|${$("tesseliskBackground").value}|${$("tesseliskCutout").checked}`;
+        return `${sig}|tesselisk|${$("tesseliskMergeDe").value}|${$("tesseliskRgfSigma").value}|${$("tesseliskBridgeRadius").value}|${$("tesseliskResidualPasses").value}|${$("tesseliskResidualDe").value}|${$("tesseliskTolerance").value}|${$("tesseliskBackground").value}|${$("tesseliskCutout").checked}`;
       }
       if (mode === "unlimited_svg") {
         return `${sig}|unlimited_svg|${$("maxNewTokens").value}`;
@@ -1237,6 +1239,7 @@
     $("stringRingScale").addEventListener("input", (e) => ($("stringRingVal").textContent = parseFloat(e.target.value).toFixed(1)));
     $("stringOpacity").addEventListener("input", (e) => ($("stringOpacityVal").textContent = parseFloat(e.target.value).toFixed(2)));
     $("tesseliskMergeDe").addEventListener("input", (e) => ($("tesseliskMergeVal").textContent = parseFloat(e.target.value).toFixed(1)));
+    $("tesseliskRgfSigma").addEventListener("input", (e) => ($("tesseliskRgfVal").textContent = parseFloat(e.target.value).toFixed(2)));
     $("tesseliskBridgeRadius").addEventListener("input", (e) => ($("tesseliskBridgeVal").textContent = e.target.value));
     $("tesseliskResidualPasses").addEventListener("input", (e) => ($("tesseliskResPassVal").textContent = e.target.value));
     $("tesseliskResidualDe").addEventListener("input", (e) => ($("tesseliskResDeVal").textContent = parseFloat(e.target.value).toFixed(1)));
@@ -1590,6 +1593,10 @@
         $("colors").value = p.colors;
         $("colorsVal").textContent = p.colors;
       }
+      if (p.tolerance !== undefined) {
+        $("tolerance").value = p.tolerance;
+        $("tolVal").textContent = p.tolerance;
+      }
       if (p.flood_color_tol !== undefined) {
         $("floodColorTol").value = p.flood_color_tol;
         $("floodTolVal").textContent = p.flood_color_tol;
@@ -1625,6 +1632,10 @@
       if (p.tesselisk_merge_de !== undefined) {
         $("tesseliskMergeDe").value = p.tesselisk_merge_de;
         $("tesseliskMergeVal").textContent = parseFloat(p.tesselisk_merge_de).toFixed(1);
+      }
+      if (p.tesselisk_rgf_sigma !== undefined) {
+        $("tesseliskRgfSigma").value = p.tesselisk_rgf_sigma;
+        $("tesseliskRgfVal").textContent = parseFloat(p.tesselisk_rgf_sigma).toFixed(2);
       }
       if (p.tesselisk_bridge_radius !== undefined) {
         $("tesseliskBridgeRadius").value = p.tesselisk_bridge_radius;
@@ -1666,7 +1677,7 @@
       lowpoly: { poly_points: 2000 },
       floodfill: { flood_color_tol: 10, flood_edge_sens: 22 },
       stringart: { string_lines: 2400 },
-      tesselisk: { tesselisk_merge_de: 2.5, tesselisk_bridge_radius: 8, tesselisk_residual_passes: 3, tesselisk_residual_de: 3.5 },
+      tesselisk: { tesselisk_merge_de: 3.0, tesselisk_rgf_sigma: 0.6, tesselisk_bridge_radius: 4, tesselisk_residual_passes: 1, tesselisk_residual_de: 8.0 },
     };
 
     $("benchmarkBtn").addEventListener("click", async () => {
@@ -1737,6 +1748,7 @@
       fd.append("string_crop", $("stringCrop").value);
       fd.append("string_opacity", $("stringOpacity").value);
       fd.append("tesselisk_merge_de", $("tesseliskMergeDe").value);
+      fd.append("tesselisk_rgf_sigma", $("tesseliskRgfSigma").value);
       fd.append("tesselisk_bridge_radius", $("tesseliskBridgeRadius").value);
       fd.append("tesselisk_residual_passes", $("tesseliskResidualPasses").value);
       fd.append("tesselisk_residual_de", $("tesseliskResidualDe").value);
@@ -1780,7 +1792,7 @@
       "polyPoints", "wireframe",
       "floodColorTol", "floodEdgeSens", "floodMinArea",
       "stringLines", "stringPins", "stringRingScale", "stringColor", "stringCrop", "stringOpacity",
-      "tesseliskMergeDe", "tesseliskBridgeRadius", "tesseliskTolerance", "tesseliskBackground", "tesseliskCutout",
+      "tesseliskMergeDe", "tesseliskRgfSigma", "tesseliskBridgeRadius", "tesseliskTolerance", "tesseliskBackground", "tesseliskCutout",
     ].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener(el.type === "range" ? "input" : "change", schedulePreview);
@@ -2834,6 +2846,7 @@
           flood_max_stroke: Number($("floodMaxStroke").value),
           flood_detect_strokes: $("floodDetectStrokes").checked,
           tesselisk_merge_de: Number($("tesseliskMergeDe").value),
+          tesselisk_rgf_sigma: Number($("tesseliskRgfSigma").value),
           tesselisk_bridge_radius: Number($("tesseliskBridgeRadius").value),
           tesselisk_residual_passes: Number($("tesseliskResidualPasses").value),
           tesselisk_residual_de: Number($("tesseliskResidualDe").value),
@@ -2898,6 +2911,7 @@
           flood_max_stroke: Number($("floodMaxStroke").value),
           flood_detect_strokes: $("floodDetectStrokes").checked,
           tesselisk_merge_de: Number($("tesseliskMergeDe").value),
+          tesselisk_rgf_sigma: Number($("tesseliskRgfSigma").value),
           tesselisk_bridge_radius: Number($("tesseliskBridgeRadius").value),
           tesselisk_residual_passes: Number($("tesseliskResidualPasses").value),
           tesselisk_residual_de: Number($("tesseliskResidualDe").value),

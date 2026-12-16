@@ -46,10 +46,11 @@ def convert_file(
     string_color: str = "color",
     string_crop: str = "rect",
     string_opacity: float = 0.30,
-    tesselisk_merge_de: float = 5.5,
+    tesselisk_merge_de: float = 4.5,
+    tesselisk_rgf_sigma: float = 0.75,
     tesselisk_bridge_radius: int = 4,
-    tesselisk_residual_passes: int = 0,
-    tesselisk_residual_de: float = 5.5,
+    tesselisk_residual_passes: int = 1,
+    tesselisk_residual_de: float = 8.5,
     tesselisk_cutout: bool = False,
     unlimited_max_tokens: int = 8192,
 ) -> dict:
@@ -121,6 +122,7 @@ def convert_file(
             img,
             TesseliskOptions(
                 merge_delta_e=tesselisk_merge_de,
+                rgf_sigma=tesselisk_rgf_sigma,
                 bridge_radius=tesselisk_bridge_radius,
                 residual_passes=tesselisk_residual_passes,
                 residual_delta_e=tesselisk_residual_de,
@@ -182,10 +184,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--string-color", choices=["color", "mono", "cmyk"], default="color", help="Color solver in stringart mode (default: color).")
     parser.add_argument("--string-crop", choices=["rect", "circle"], default="rect", help="Crop shape in stringart mode (default: rect).")
     parser.add_argument("--string-opacity", type=float, default=0.30, help="Thread opacity in stringart mode (default: 0.30).")
-    parser.add_argument("--tesselisk-merge-de", type=float, default=5.5, help="Color merge Delta-E in tesselisk mode (default: 5.5).")
+    parser.add_argument("--tesselisk-merge-de", type=float, default=4.5, help="Color merge Delta-E in tesselisk mode (default: 4.5).")
+    parser.add_argument("--tesselisk-rgf-sigma", type=float, default=0.75, help="Stage 0 RGF detail blur sigma (default: 0.75).")
     parser.add_argument("--tesselisk-bridge-radius", type=int, default=4, help="Amodal occlusion bridge radius in px (default: 4).")
-    parser.add_argument("--tesselisk-residual-passes", type=int, default=0, help="Closed-loop residual refinement passes (default: 0).")
-    parser.add_argument("--tesselisk-residual-de", type=float, default=5.5, help="Residual Delta-E threshold in tesselisk mode (default: 5.5).")
+    parser.add_argument("--tesselisk-residual-passes", type=int, default=1, help="Closed-loop residual refinement passes (default: 1).")
+    parser.add_argument("--tesselisk-residual-de", type=float, default=8.5, help="Residual Delta-E threshold in tesselisk mode (default: 8.5).")
     parser.add_argument("--tesselisk-cutout", action="store_true", help="Emit disjoint cutout mosaic in tesselisk mode.")
     parser.add_argument("--max-new-tokens", type=int, default=8192, help="Max generated tokens in unlimited_svg mode (default: 8192).")
     parser.add_argument("--serve", action="store_true", help="Launch the interactive SVGder Studio web UI.")
@@ -246,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
                 string_crop=args.string_crop,
                 string_opacity=args.string_opacity,
                 tesselisk_merge_de=args.tesselisk_merge_de,
+                tesselisk_rgf_sigma=args.tesselisk_rgf_sigma,
                 tesselisk_bridge_radius=args.tesselisk_bridge_radius,
                 tesselisk_residual_passes=args.tesselisk_residual_passes,
                 tesselisk_residual_de=args.tesselisk_residual_de,
@@ -280,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
         string_crop=args.string_crop,
         string_opacity=args.string_opacity,
         tesselisk_merge_de=args.tesselisk_merge_de,
+        tesselisk_rgf_sigma=args.tesselisk_rgf_sigma,
         tesselisk_bridge_radius=args.tesselisk_bridge_radius,
         tesselisk_residual_passes=args.tesselisk_residual_passes,
         tesselisk_residual_de=args.tesselisk_residual_de,

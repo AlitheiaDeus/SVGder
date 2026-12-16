@@ -21,10 +21,10 @@ _CMD_TOKEN_RE = re.compile(r"[MLCZ]|-?\d+(?:\.\d+)?")
 class TesseliskOptions:
     merge_delta_e: float = 4.5
     min_area: float = 14.0
-    rgf_sigma: float = 1.0
+    rgf_sigma: float = 0.75
     bridge_radius: int = 4
-    residual_passes: int = 0
-    residual_delta_e: float = 5.5
+    residual_passes: int = 1
+    residual_delta_e: float = 8.5
     tolerance: float = 0.85
     corner_angle_deg: float = 42.0
     background: Literal["auto", "transparent", "white"] = "auto"
@@ -169,17 +169,18 @@ def _guided_filter_bgr(src_f: np.ndarray, guide_f: np.ndarray, radius: int, eps:
 
 
 def _condition_image(image_bgr: np.ndarray, rgf_sigma: float) -> tuple[np.ndarray, np.ndarray]:
-    """Stage 0: 3x3 median dust removal + bilateral + O(N) Rolling Guidance Filter."""
+    """Stage 0: 3x3 median dust removal + crisp O(N) Rolling Guidance Filter."""
     denoised = cv2.medianBlur(image_bgr, 3)
     if rgf_sigma <= 0.25:
         return denoised, denoised
 
-    bilat = cv2.bilateralFilter(denoised, d=5, sigmaColor=22, sigmaSpace=12)
-    src_f = bilat.astype(np.float32) / 255.0
+    # Skip heavy bilateral pre-blur when rgf_sigma <= 1.0 so tiny high-contrast details survive
+    base = denoised if rgf_sigma <= 1.0 else cv2.bilateralFilter(denoised, d=5, sigmaColor=20, sigmaSpace=10)
+    src_f = base.astype(np.float32) / 255.0
     guide_f = cv2.GaussianBlur(src_f, (0, 0), rgf_sigma)
-    radius = max(2, int(round(rgf_sigma * 1.4)))
+    radius = max(1, int(round(rgf_sigma * 1.4)))
     for _ in range(3):
-        guide_f = _guided_filter_bgr(src_f, guide_f, radius=radius, eps=0.004)
+        guide_f = _guided_filter_bgr(src_f, guide_f, radius=radius, eps=0.0025)
 
     conditioned = np.clip(np.round(guide_f * 255.0), 0, 255).astype(np.uint8)
     return denoised, conditioned
@@ -251,10 +252,13 @@ def _build_scale_hierarchy(
     low_thr = max(1.4, float(np.percentile(sil_grad, 52.0)))
     interior = sil_mask & (grad <= low_thr)
 
-    # Capture local gradient minima only in flatter interiors to avoid shattering smooth gradients into shards
+    # Capture local gradient minima in interiors plus isolated high-contrast salience cores (glints, pupils, studs)
     eroded_g = cv2.erode(grad, np.ones((3, 3), np.uint8))
-    local_min = sil_mask & (grad <= eroded_g + 1e-4) & (grad <= float(np.percentile(sil_grad, 72.0)))
-    seeds_mask = (interior | local_min).astype(np.uint8)
+    local_min = sil_mask & (grad <= eroded_g + 1e-4) & (grad <= float(np.percentile(sil_grad, 74.0)))
+    oklab_blur = cv2.boxFilter(oklab.astype(np.float32), cv2.CV_32F, (5, 5))
+    salience_diff = np.linalg.norm(oklab.astype(np.float32) - oklab_blur, axis=2)
+    salience_seeds = sil_mask & (grad <= eroded_g + 1e-4) & (salience_diff > 10.0)
+    seeds_mask = (interior | local_min | salience_seeds).astype(np.uint8)
 
     num_fg, fg_labels = cv2.connectedComponents(seeds_mask, connectivity=4)
     if num_fg <= 1:
@@ -1181,15 +1185,17 @@ def _run_stages_0_to_2(
     denoised_bgr, conditioned_bgr = _condition_image(image_bgr, opts.rgf_sigma)
     orig_rgb = cv2.cvtColor(denoised_bgr, cv2.COLOR_BGR2RGB)
     sil_mask, bg_hex = _resolve_silhouette_and_bg(image_bgr, conditioned_bgr, opts.background, fg_mask)
+    total_sil_area = max(1, int(np.count_nonzero(sil_mask)))
+    eff_min_area = min(opts.min_area, max(6.0, total_sil_area * 0.00012))
 
     label_map = _build_scale_hierarchy(
         conditioned_bgr,
         orig_rgb,
         sil_mask,
         merge_delta_e=opts.merge_delta_e,
-        min_area=opts.min_area,
+        min_area=eff_min_area,
     )
-    comps = _extract_components(label_map, orig_rgb, min_area=opts.min_area, ink_on_top=opts.ink_on_top)
+    comps = _extract_components(label_map, orig_rgb, min_area=eff_min_area, ink_on_top=opts.ink_on_top)
     draw_order = _order_depth_law_kang(comps)
     if not opts.cutout and opts.bridge_radius > 0:
         comps, draw_order = _bridge_amodal_occlusions(
@@ -1334,13 +1340,15 @@ def vectorize_tesselisk(
             qa_bg = (255, 255, 255)
 
         orig_lab = _rgb_u8_to_cielab_std(orig_rgb)
+        orig_gray = cv2.cvtColor(orig_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
         # Scale residual area floor mildly with canvas area so 1024px JPEGs don't emit micro-speckles
-        res_min_area = max(opts.min_area * 0.5, total_sil_area * 0.00005)
+        res_min_area = max(4.0, min(opts.min_area * 0.6, total_sil_area * 0.00004))
         palette_list = [(c.rgb, c.lab_std) for c in comps]
 
         for pass_idx in range(opts.residual_passes):
             rendered_rgb = _rasterize_paths_srgb(w, h, emitted_for_qa, qa_bg, ss=2)
             ren_lab = _rgb_u8_to_cielab_std(rendered_rgb)
+            ren_gray = cv2.cvtColor(rendered_rgb, cv2.COLOR_RGB2GRAY).astype(np.float32)
             # Fast CIELAB gate before exact CIEDE2000 on candidate pixels
             coarse_de = np.linalg.norm(orig_lab - ren_lab, axis=2)
             thresh = max(1.8, opts.residual_delta_e - pass_idx * 0.6)
@@ -1381,6 +1389,26 @@ def vectorize_tesselisk(
                     np.array([_sample_dt_core_color(rendered_rgb[ry : ry + rh, rx : rx + rw], sub)], dtype=np.uint8)
                 )[0]
                 if float(_ciede2000(col_lab, ren_core_lab)) < thresh * 0.85:
+                    continue
+
+                # Noise gate: verify patch reduces RGB MAE and doesn't push local Laplacian chatter above original
+                px0, py0 = max(0, rx - 1), max(0, ry - 1)
+                px1, py1 = min(w, rx + rw + 1), min(h, ry + rh + 1)
+                orig_patch = orig_rgb[py0:py1, px0:px1].astype(np.float32)
+                ren_patch = rendered_rgb[py0:py1, px0:px1].astype(np.float32)
+                err_before = float(np.mean(np.abs(orig_patch - ren_patch)))
+                after_patch = ren_patch.copy()
+                after_patch[ry - py0 : ry - py0 + rh, rx - px0 : rx - px0 + rw][sub_bool] = col_rgb
+                err_after = float(np.mean(np.abs(orig_patch - after_patch)))
+                if err_after >= err_before * 0.96:
+                    continue
+
+                after_gray = ren_gray[py0:py1, px0:px1].copy()
+                col_luma = 0.299 * col_rgb[0] + 0.587 * col_rgb[1] + 0.114 * col_rgb[2]
+                after_gray[ry - py0 : ry - py0 + rh, rx - px0 : rx - px0 + rw][sub_bool] = col_luma
+                orig_lap = float(np.mean(np.abs(cv2.Laplacian(orig_gray[py0:py1, px0:px1], cv2.CV_32F))))
+                after_lap = float(np.mean(np.abs(cv2.Laplacian(after_gray, cv2.CV_32F))))
+                if after_lap > max(orig_lap * 1.15, orig_lap + 4.0):
                     continue
 
                 # Snap residual fill to existing palette if perceptually close
