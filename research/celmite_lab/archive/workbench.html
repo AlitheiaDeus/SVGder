@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Raster Lab Workbench</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:#0e1015; color:#e6e9ef; font-family:system-ui,-apple-system,sans-serif; overflow:hidden; }
+  .app { display:grid; grid-template-columns: 1fr 310px; grid-template-rows: 52px 1fr; height:100vh; }
+  header { grid-column:1 / -1; background:#151821; border-bottom:1px solid #262b38; display:flex; align-items:center; gap:10px; padding:0 14px; }
+  header h1 { font-size:15px; font-weight:600; margin:0 8px 0 0; white-space:nowrap; }
+  select, button { background:#1f2430; color:#e6e9ef; border:1px solid #32394a; border-radius:6px; padding:5px 10px; font-size:12px; cursor:pointer; }
+  button:hover { background:#293040; }
+  button.active { background:#3563e9; border-color:#4c78ff; color:#fff; }
+  .tabs { display:flex; gap:4px; background:#0e1015; padding:3px; border-radius:7px; border:1px solid #262b38; }
+  .tabs button { border:none; background:transparent; padding:4px 10px; }
+  .tabs button.active { background:#3563e9; }
+  .spacer { flex:1; }
+  .status { font-size:12px; color:#9aa3b2; white-space:nowrap; }
+
+  .stage { position:relative; background:#090b0f; overflow:hidden; user-select:none; }
+  canvas { display:block; width:100%; height:100%; cursor:crosshair; }
+  .hud { position:absolute; left:12px; bottom:12px; background:rgba(15,18,24,0.85); border:1px solid #2a3040; border-radius:8px; padding:7px 11px; font-size:12px; color:#cbd2df; pointer-events:none; display:flex; gap:12px; align-items:center; }
+  .hud-dot { width:14px; height:14px; border-radius:3px; border:1px solid rgba(255,255,255,0.3); }
+
+  aside { background:#151821; border-left:1px solid #262b38; display:flex; flex-direction:column; overflow:hidden; }
+  .controls { padding:12px 14px; border-bottom:1px solid #262b38; display:flex; flex-direction:column; gap:11px; }
+  .ctrl label { display:flex; justify-content:space-between; font-size:12px; color:#b8c0cf; margin-bottom:4px; }
+  .ctrl input[type=range] { width:100%; accent-color:#4c78ff; cursor:pointer; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .row label { font-size:12px; color:#b8c0cf; display:flex; align-items:center; gap:6px; cursor:pointer; }
+
+  .pal-head { padding:10px 14px 6px; display:flex; justify-content:space-between; align-items:center; font-size:12px; color:#9aa3b2; border-bottom:1px solid #1e2330; }
+  .palette { flex:1; overflow-y:auto; padding:8px 10px; display:flex; flex-direction:column; gap:5px; }
+  .swatch { display:flex; align-items:center; gap:9px; padding:6px 8px; background:#1b1f2a; border:1px solid #282e3d; border-radius:6px; cursor:pointer; transition:border-color 0.1s; }
+  .swatch:hover { border-color:#4c78ff; }
+  .swatch.selected { border-color:#69ff9c; background:#1c2924; }
+  .chip { width:22px; height:22px; border-radius:4px; border:1px solid rgba(255,255,255,0.22); flex-shrink:0; }
+  .s-meta { display:flex; flex-direction:column; font-size:12px; line-height:1.25; }
+  .s-meta span { font-size:11px; color:#8f98a8; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>Raster Lab</h1>
+    <select id="imgSelect"></select>
+    <label style="font-size:12px;background:#1f2430;border:1px solid #32394a;border-radius:6px;padding:5px 10px;cursor:pointer;">
+      Upload <input type="file" id="fileInput" accept="image/*" hidden>
+    </label>
+    <div class="tabs" id="modeTabs">
+      <button data-mode="mapped" class="active">Separated</button>
+      <button data-mode="islands">Islands</button>
+      <button data-mode="borders">Borders</button>
+      <button data-mode="orig">Original</button>
+    </div>
+    <button id="wipeBtn" class="active" title="Split-screen wipe against Original">Wipe Split</button>
+    <button id="resetViewBtn">Reset Zoom</button>
+    <button id="clearIsolateBtn" style="display:none;">Show All Colors</button>
+    <div class="spacer"></div>
+    <div class="status" id="statusText">Loading...</div>
+  </header>
+
+  <div class="stage" id="stage">
+    <canvas id="canvas"></canvas>
+    <div class="hud" id="hud">
+      <div class="hud-dot" id="hudDot" style="background:#333"></div>
+      <span id="hudText">Click a pixel or swatch to isolate · Scroll to zoom · Right-drag to pan</span>
+    </div>
+  </div>
+
+  <aside>
+    <div class="controls">
+      <div class="ctrl">
+        <label><span>Noise Smooth</span><b id="valSmooth">0.35</b></label>
+        <input type="range" id="slSmooth" min="0" max="1" step="0.05" value="0.35">
+      </div>
+      <div class="ctrl">
+        <label><span>Color Merge</span><b id="valMerge">0.45</b></label>
+        <input type="range" id="slMerge" min="0" max="1" step="0.05" value="0.45">
+      </div>
+      <div class="ctrl">
+        <label><span>Min Island (px)</span><b id="valIsland">9</b></label>
+        <input type="range" id="slIsland" min="1" max="60" step="1" value="9">
+      </div>
+      <div class="row">
+        <button id="runBtn" style="flex:1;background:#3563e9;border-color:#4c78ff;">Re-run</button>
+      </div>
+    </div>
+    <div class="pal-head">
+      <span id="palSummary">Colors: —</span>
+      <span>Click to isolate</span>
+    </div>
+    <div class="palette" id="paletteList"></div>
+  </aside>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const stage = document.getElementById('stage');
+
+const state = {
+  image: 'cel-shading_13.jpg',
+  mode: 'mapped',
+  wipe: true,
+  wipeX: 0.5,
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  selectedColor: -1,
+  origImg: null,
+  mappedImg: null,
+  islandsImg: null,
+  bordersImg: null,
+  labelsData: null,
+  imgW: 0,
+  imgH: 0,
+  palette: [],
+  isolatedCanvas: document.createElement('canvas'),
+};
+
+function loadImg(src) {
+  return new Promise((resolve, reject) => {
+    const im = new Image();
+    im.onload = () => resolve(im);
+    im.onerror = reject;
+    im.src = src;
+  });
+}
+
+function buildIsolatedCanvas() {
+  if (!state.mappedImg || !state.labelsData || state.selectedColor < 0) return;
+  const w = state.imgW, h = state.imgH;
+  const c = state.isolatedCanvas;
+  c.width = w; c.height = h;
+  const ictx = c.getContext('2d');
+  const baseImg = state.mode === 'islands' ? state.islandsImg : state.mappedImg;
+  ictx.drawImage(baseImg, 0, 0);
+  const imgData = ictx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  const lbl = state.labelsData;
+  const target = state.selectedColor;
+  for (let i = 0, j = 0; i < lbl.length; i += 4, j++) {
+    if (lbl[i] !== target) {
+      d[i] = Math.round(d[i] * 0.14);
+      d[i+1] = Math.round(d[i+1] * 0.14);
+      d[i+2] = Math.round(d[i+2] * 0.14);
+    }
+  }
+  ictx.putImageData(imgData, 0, 0);
+}
+
+function fitZoom() {
+  if (!state.imgW) return;
+  const rect = stage.getBoundingClientRect();
+  const s = Math.min((rect.width - 32) / state.imgW, (rect.height - 32) / state.imgH, 1.5);
+  state.zoom = s;
+  state.panX = (rect.width - state.imgW * s) / 2;
+  state.panY = (rect.height - state.imgH * s) / 2;
+  draw();
+}
+
+function draw() {
+  const rect = stage.getBoundingClientRect();
+  if (canvas.width !== Math.round(rect.width) || canvas.height !== Math.round(rect.height)) {
+    canvas.width = Math.round(rect.width);
+    canvas.height = Math.round(rect.height);
+  }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!state.origImg) return;
+
+  ctx.imageSmoothingEnabled = state.zoom < 1.5;
+
+  let activeImg = state.mappedImg;
+  if (state.mode === 'islands') activeImg = state.islandsImg;
+  else if (state.mode === 'borders') activeImg = state.bordersImg;
+  else if (state.mode === 'orig') activeImg = state.origImg;
+
+  if (state.selectedColor >= 0 && (state.mode === 'mapped' || state.mode === 'islands')) {
+    activeImg = state.isolatedCanvas;
+  }
+
+  const dw = state.imgW * state.zoom;
+  const dh = state.imgH * state.zoom;
+
+  if (state.wipe && state.mode !== 'orig' && activeImg) {
+    const splitPx = Math.round(canvas.width * state.wipeX);
+    // Left side: Original
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, splitPx, canvas.height);
+    ctx.clip();
+    ctx.drawImage(state.origImg, state.panX, state.panY, dw, dh);
+    ctx.restore();
+
+    // Right side: Active processed view
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(splitPx, 0, canvas.width - splitPx, canvas.height);
+    ctx.clip();
+    ctx.drawImage(activeImg, state.panX, state.panY, dw, dh);
+    ctx.restore();
+
+    // Divider line
+    ctx.strokeStyle = '#69ff9c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(splitPx, 0);
+    ctx.lineTo(splitPx, canvas.height);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(14,16,21,0.8)';
+    ctx.fillRect(splitPx - 68, 10, 60, 22);
+    ctx.fillRect(splitPx + 8, 10, 74, 22);
+    ctx.fillStyle = '#e6e9ef';
+    ctx.font = '11px system-ui';
+    ctx.fillText('Original', splitPx - 58, 25);
+    ctx.fillText(state.mode === 'islands' ? 'Islands' : (state.mode === 'borders' ? 'Borders' : 'Separated'), splitPx + 16, 25);
+  } else if (activeImg) {
+    ctx.drawImage(activeImg, state.panX, state.panY, dw, dh);
+  }
+}
+
+function selectColor(cid) {
+  state.selectedColor = (state.selectedColor === cid) ? -1 : cid;
+  document.getElementById('clearIsolateBtn').style.display = state.selectedColor >= 0 ? 'inline-block' : 'none';
+  document.querySelectorAll('.swatch').forEach(el => {
+    el.classList.toggle('selected', Number(el.dataset.cid) === state.selectedColor);
+  });
+  if (state.selectedColor >= 0) buildIsolatedCanvas();
+  draw();
+}
+
+function renderPalette() {
+  const list = document.getElementById('paletteList');
+  list.innerHTML = '';
+  for (const p of state.palette) {
+    const div = document.createElement('div');
+    div.className = 'swatch' + (state.selectedColor === p.id ? ' selected' : '');
+    div.dataset.cid = p.id;
+    div.innerHTML = `<div class="chip" style="background:${p.hex}"></div>` +
+      `<div class="s-meta"><b>#${p.id + 1} ${p.hex}</b><span>${p.pct}% · ${p.islands} islands</span></div>`;
+    div.onclick = () => selectColor(p.id);
+    list.appendChild(div);
+  }
+}
+
+async function runProcess() {
+  const smooth = parseFloat(document.getElementById('slSmooth').value);
+  const merge = parseFloat(document.getElementById('slMerge').value);
+  const minIsl = parseInt(document.getElementById('slIsland').value, 10);
+  document.getElementById('statusText').textContent = 'Processing...';
+
+  const t0 = performance.now();
+  const res = await fetch('/api/process', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image: state.image, smooth, merge_strength: merge, min_island: minIsl }),
+  });
+  const data = await res.json();
+
+  const origSrc = data.original_url || (`/api/image?name=${encodeURIComponent(state.image)}`);
+  const [origIm, mapIm, islIm, brdIm, lblIm] = await Promise.all([
+    loadImg(origSrc),
+    loadImg(data.mapped_url),
+    loadImg(data.islands_url),
+    loadImg(data.borders_url),
+    loadImg(data.labels_url),
+  ]);
+
+  const firstLoad = state.imgW !== data.width || state.imgH !== data.height;
+  state.origImg = origIm;
+  state.mappedImg = mapIm;
+  state.islandsImg = islIm;
+  state.bordersImg = brdIm;
+  state.imgW = data.width;
+  state.imgH = data.height;
+  state.palette = data.palette;
+  state.selectedColor = -1;
+  document.getElementById('clearIsolateBtn').style.display = 'none';
+
+  // Extract raw label bytes
+  const tmp = document.createElement('canvas');
+  tmp.width = data.width; tmp.height = data.height;
+  const tctx = tmp.getContext('2d');
+  tctx.drawImage(lblIm, 0, 0);
+  state.labelsData = tctx.getImageData(0, 0, data.width, data.height).data;
+
+  const dt = Math.round(performance.now() - t0);
+  document.getElementById('statusText').textContent = `${data.palette.length} colors · ${data.total_islands} islands · ${dt} ms`;
+  document.getElementById('palSummary').textContent = `${data.palette.length} colors · ${data.total_islands} islands`;
+  renderPalette();
+  if (firstLoad) fitZoom(); else draw();
+}
+
+// Wire sliders
+for (const [id, lbl, fn] of [
+  ['slSmooth', 'valSmooth', v => Number(v).toFixed(2)],
+  ['slMerge', 'valMerge', v => Number(v).toFixed(2)],
+  ['slIsland', 'valIsland', v => v],
+]) {
+  const el = document.getElementById(id);
+  el.oninput = () => { document.getElementById(lbl).textContent = fn(el.value); };
+  el.onchange = runProcess;
+}
+document.getElementById('runBtn').onclick = runProcess;
+
+// Mode tabs
+document.querySelectorAll('#modeTabs button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#modeTabs button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.mode = btn.dataset.mode;
+    if (state.selectedColor >= 0) buildIsolatedCanvas();
+    draw();
+  };
+});
+
+document.getElementById('wipeBtn').onclick = (e) => {
+  state.wipe = !state.wipe;
+  e.target.classList.toggle('active', state.wipe);
+  draw();
+};
+document.getElementById('resetViewBtn').onclick = fitZoom;
+document.getElementById('clearIsolateBtn').onclick = () => selectColor(state.selectedColor);
+
+// Canvas interactions: wheel zoom, right/middle drag pan, left drag wipe or click-to-isolate
+let dragMode = null;
+let lastX = 0, lastY = 0, moved = false;
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('mousedown', e => {
+  lastX = e.clientX; lastY = e.clientY; moved = false;
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  if (e.button === 2 || e.button === 1 || e.shiftKey) {
+    dragMode = 'pan';
+  } else if (state.wipe && Math.abs(mx - canvas.width * state.wipeX) < 18) {
+    dragMode = 'wipe';
+  } else {
+    dragMode = 'click';
+  }
+});
+
+window.addEventListener('mousemove', e => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+
+  if (dragMode === 'pan') {
+    state.panX += e.clientX - lastX;
+    state.panY += e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    moved = true;
+    draw();
+    return;
+  }
+  if (dragMode === 'wipe') {
+    state.wipeX = Math.max(0.05, Math.min(0.95, mx / canvas.width));
+    moved = true;
+    draw();
+    return;
+  }
+
+  // Hover HUD readout
+  if (state.labelsData && mx >= 0 && my >= 0 && mx < canvas.width && my < canvas.height) {
+    const ix = Math.floor((mx - state.panX) / state.zoom);
+    const iy = Math.floor((my - state.panY) / state.zoom);
+    if (ix >= 0 && iy >= 0 && ix < state.imgW && iy < state.imgH) {
+      const cid = state.labelsData[(iy * state.imgW + ix) * 4];
+      const p = state.palette[cid];
+      if (p) {
+        document.getElementById('hudDot').style.background = p.hex;
+        document.getElementById('hudText').textContent = `(${ix}, ${iy}) · Color #${p.id + 1} ${p.hex} (${p.pct}%, ${p.islands} islands) · Click to isolate`;
+      }
+    }
+  }
+});
+
+window.addEventListener('mouseup', e => {
+  if (dragMode === 'click' && !moved && state.labelsData) {
+    const rect = canvas.getBoundingClientRect();
+    const ix = Math.floor((e.clientX - rect.left - state.panX) / state.zoom);
+    const iy = Math.floor((e.clientY - rect.top - state.panY) / state.zoom);
+    if (ix >= 0 && iy >= 0 && ix < state.imgW && iy < state.imgH) {
+      const cid = state.labelsData[(iy * state.imgW + ix) * 4];
+      selectColor(cid);
+    }
+  }
+  dragMode = null;
+});
+
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const mx = e.clientX - rect.left;
+  const my = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  const newZoom = Math.max(0.15, Math.min(16, state.zoom * factor));
+  state.panX = mx - (mx - state.panX) * (newZoom / state.zoom);
+  state.panY = my - (my - state.panY) * (newZoom / state.zoom);
+  state.zoom = newZoom;
+  draw();
+}, { passive: false });
+
+window.addEventListener('resize', draw);
+
+document.getElementById('imgSelect').onchange = e => {
+  state.image = e.target.value;
+  state.imgW = 0;
+  runProcess();
+};
+
+document.getElementById('fileInput').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('/api/upload', { method: 'POST', body: fd });
+  const data = await res.json();
+  const sel = document.getElementById('imgSelect');
+  const opt = document.createElement('option');
+  opt.value = data.name; opt.textContent = data.name;
+  sel.appendChild(opt);
+  sel.value = data.name;
+  state.image = data.name;
+  state.imgW = 0;
+  runProcess();
+};
+
+(async function init() {
+  const res = await fetch('/api/images');
+  const data = await res.json();
+  const sel = document.getElementById('imgSelect');
+  for (const name of data.images) {
+    const opt = document.createElement('option');
+    opt.value = name; opt.textContent = name;
+    sel.appendChild(opt);
+  }
+  if (data.images.includes('cel-shading_13.jpg')) sel.value = 'cel-shading_13.jpg';
+  else if (data.images.length) state.image = sel.value = data.images[0];
+  await runProcess();
+})();
+</script>
+</body>
+</html>

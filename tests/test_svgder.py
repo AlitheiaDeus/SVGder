@@ -9,6 +9,7 @@ import numpy as np
 from svgder.curves import fit_closed_contour_to_commands, mask_to_svg_paths
 from svgder.engines.blobs import BlobOptions, vectorize_blobs
 from svgder.engines.canny import CannyOptions, vectorize_canny
+from svgder.engines.celmite import CelmiteOptions, preview_celmite, vectorize_celmite
 from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
@@ -154,7 +155,7 @@ def test_vectorize_layers_grouped_svg() -> None:
         LayerSpec(name="circle", mask=circle_mask & ~diamond_mask),
         LayerSpec(name="diamond", mask=diamond_mask),
     ]
-    for mode in ("gremlin", "floodfill", "tesselisk"):
+    for mode in ("gremlin", "floodfill", "tesselisk", "celmite"):
         svg, stats = vectorize_layers(img, layers, mode=mode)
         root = ET.fromstring(svg)
         group_ids = [el.attrib.get("id") for el in root if el.tag.endswith("g")]
@@ -193,6 +194,30 @@ def test_tesselisk_engine_valid_svg() -> None:
     cv2.circle(mask.view(np.uint8), (80, 80), 48, 1, -1)
     svg_m, stats_m = vectorize_tesselisk(img, TesseliskOptions(), fg_mask=mask)
     assert ET.fromstring(svg_m).tag.endswith("svg")
+
+
+def test_celmite_engine_valid_svg() -> None:
+    import cv2
+
+    img = _make_synthetic_image()
+    svg, stats = vectorize_celmite(img, CelmiteOptions())
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg")
+    assert stats["engine"] == "celmite"
+    assert stats["paths"] > 0
+    assert stats["colors"] >= 2
+    assert stats["layers"] >= 1
+
+    # Volume track & masked foreground
+    mask = np.zeros((160, 160), dtype=bool)
+    cv2.circle(mask.view(np.uint8), (80, 80), 48, 1, -1)
+    svg_m, stats_m = vectorize_celmite(img, CelmiteOptions(track="volume"), fg_mask=mask)
+    assert ET.fromstring(svg_m).tag.endswith("svg")
+    assert stats_m["paths"] > 0
+    assert stats_m["background"] == "transparent"
+
+    prev = preview_celmite(img)
+    assert prev.shape == img.shape
     assert stats_m["paths"] > 0
 
     empty = np.zeros((160, 160), dtype=bool)
@@ -519,6 +544,7 @@ if __name__ == "__main__":
     test_masked_gremlin_and_floodfill()
     test_vectorize_layers_grouped_svg()
     test_tesselisk_engine_valid_svg()
+    test_celmite_engine_valid_svg()
     test_tesselisk_amodal_bridging_and_crack_edge()
     test_segmenter_status_and_preprocess()
     test_cv_backend_prompt_box_and_auto_segment()

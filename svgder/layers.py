@@ -9,11 +9,12 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
+from svgder.engines.celmite import CelmiteOptions, vectorize_celmite
 from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, _offset_svg_path, vectorize_gremlin
 from svgder.engines.tesselisk import TesseliskOptions, vectorize_tesselisk
 
-SUPPORTED_LAYER_MODES = ("gremlin", "floodfill", "tesselisk")
+SUPPORTED_LAYER_MODES = ("gremlin", "floodfill", "tesselisk", "celmite")
 
 
 @dataclass
@@ -63,6 +64,7 @@ def vectorize_layers(
     gremlin_options: GremlinOptions | None = None,
     floodfill_options: FloodFillOptions | None = None,
     tesselisk_options: TesseliskOptions | None = None,
+    celmite_options: CelmiteOptions | None = None,
     include_remainder: bool = False,
 ) -> tuple[str, dict]:
     """Vectorize ordered binary layer masks into a single SVG with <g id="..."> groups."""
@@ -108,6 +110,8 @@ def vectorize_layers(
             layer_svg, _ = vectorize_gremlin(crop_bgr, gremlin_options, fg_mask=crop_mask)
         elif mode == "tesselisk":
             layer_svg, _ = vectorize_tesselisk(crop_bgr, tesselisk_options, fg_mask=crop_mask)
+        elif mode == "celmite":
+            layer_svg, _ = vectorize_celmite(crop_bgr, celmite_options, fg_mask=crop_mask)
         else:
             layer_svg, _ = vectorize_floodfill(crop_bgr, floodfill_options, fg_mask=crop_mask)
 

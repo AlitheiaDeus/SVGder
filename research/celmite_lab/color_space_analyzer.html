@@ -1,0 +1,1684 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Color Space Analyzer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            canvas: '#111113',
+            panel: '#18181b',
+            panelBorder: '#27272a',
+            panelHover: '#202024',
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #111113;
+      color: #f4f4f5;
+      font-family: 'Inter', system-ui, sans-serif;
+      overflow-x: hidden;
+    }
+
+    /* Custom subtle range slider styling */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 5px;
+      border-radius: 999px;
+      background: #27272a;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #111113;
+      margin-top: -4.5px;
+      transition: transform 0.12s ease, background-color 0.12s ease;
+    }
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+      background: #7dd3fc;
+    }
+    input[type="range"]::-moz-range-track {
+      height: 5px;
+      border-radius: 999px;
+      background: #27272a;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #38bdf8;
+      border: 2px solid #111113;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-sky-500/30 selection:text-sky-200">
+
+  <!-- Top Header Bar -->
+  <header class="border-b border-[#27272a] bg-[#141417] px-4 py-3 sm:px-6 flex flex-wrap items-center justify-between gap-4 sticky top-0 z-30">
+    <div class="flex items-center gap-3">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-rose-500 via-amber-400 to-cyan-400 p-[1px]">
+        <div class="w-full h-full bg-[#111113] rounded-[7px] flex items-center justify-center">
+          <svg class="w-4 h-4 text-zinc-100" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="3" />
+            <line x1="12" y1="3" x2="12" y2="6" />
+            <line x1="12" y1="18" x2="12" y2="21" />
+            <line x1="3" y1="12" x2="6" y2="12" />
+            <line x1="18" y1="12" x2="21" y2="12" />
+          </svg>
+        </div>
+      </div>
+      <div>
+        <h1 class="text-sm sm:text-base font-semibold tracking-tight text-zinc-100">Color Space Analyzer</h1>
+        <p id="sampleStats" class="text-[11px] font-mono text-zinc-400">Initializing sample buffer...</p>
+      </div>
+    </div>
+
+    <!-- Color Space Mode Selector -->
+    <div class="flex items-center gap-1.5 bg-[#111113] p-1 rounded-xl border border-[#27272a]" role="group" aria-label="Color Space Selector">
+      <button data-space="CIELAB" class="space-btn px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-colors bg-zinc-800 text-white shadow-sm">CIELAB</button>
+      <button data-space="OKLCH" class="space-btn px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-colors text-zinc-400 hover:text-zinc-200">OKLCH</button>
+      <button data-space="RGB" class="space-btn px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-colors text-zinc-400 hover:text-zinc-200">RGB</button>
+      <button data-space="HSV" class="space-btn px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-colors text-zinc-400 hover:text-zinc-200">HSV</button>
+    </div>
+
+    <!-- Upload Action -->
+    <div class="flex items-center gap-2">
+      <button id="resetSampleBtn" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#18181b] hover:bg-[#222226] text-zinc-300 border border-[#27272a] transition-colors">
+        Test Pattern
+      </button>
+      <label for="fileInput" class="cursor-pointer px-3.5 py-1.5 rounded-lg text-xs font-medium bg-sky-500 hover:bg-sky-400 text-zinc-950 font-semibold transition-colors flex items-center gap-1.5 shadow-sm">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+        <span>Upload Image</span>
+      </label>
+      <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" />
+    </div>
+  </header>
+
+  <!-- Control Deck -->
+  <section class="border-b border-[#27272a] bg-[#141417]/70 px-4 py-3 sm:px-6">
+    <div class="max-w-[1600px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-center">
+
+      <!-- Source Preview & Dropzone -->
+      <div id="dropZone" class="flex items-center gap-3 bg-[#18181b] border border-dashed border-[#3f3f46] hover:border-sky-400 rounded-xl p-2 transition-colors cursor-pointer" title="Drop PNG, JPG, or WebP image here">
+        <div class="w-12 h-10 rounded-lg overflow-hidden bg-[#111113] border border-[#27272a] shrink-0 flex items-center justify-center">
+          <canvas id="thumbCanvas" class="w-full h-full object-cover"></canvas>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-medium text-zinc-200 truncate" id="imageNameLabel">Procedural Calibration Target</div>
+          <div class="text-[11px] font-mono text-zinc-400 truncate" id="imageDimLabel">Drop image file here</div>
+        </div>
+      </div>
+
+      <!-- Bin Count Slider -->
+      <div class="bg-[#18181b] border border-[#27272a] rounded-xl px-3.5 py-2.5">
+        <div class="flex items-center justify-between mb-1.5">
+          <label for="binCountSlider" class="text-xs font-medium text-zinc-300">Bin Count</label>
+          <span id="binCountValue" class="text-xs font-mono text-sky-400 font-semibold">48</span>
+        </div>
+        <input id="binCountSlider" type="range" min="8" max="120" step="1" value="48" class="w-full" />
+      </div>
+
+      <!-- Bin Phase Shift Slider -->
+      <div class="bg-[#18181b] border border-[#27272a] rounded-xl px-3.5 py-2.5">
+        <div class="flex items-center justify-between mb-1.5">
+          <label for="phaseShiftSlider" class="text-xs font-medium text-zinc-300">Bin Phase Shift</label>
+          <span id="phaseShiftValue" class="text-xs font-mono text-sky-400 font-semibold">0%</span>
+        </div>
+        <input id="phaseShiftSlider" type="range" min="0" max="100" step="1" value="0" class="w-full" />
+      </div>
+
+      <!-- Neutral Cutoff Slider -->
+      <div id="neutralControlCard" class="bg-[#18181b] border border-[#27272a] rounded-xl px-3.5 py-2.5 transition-opacity">
+        <div class="flex items-center justify-between mb-1.5">
+          <label for="neutralCutoffSlider" class="text-xs font-medium text-zinc-300">Neutral Cutoff</label>
+          <span id="neutralCutoffValue" class="text-xs font-mono text-sky-400 font-semibold">12.0</span>
+        </div>
+        <input id="neutralCutoffSlider" type="range" min="0" max="40" step="0.5" value="12" class="w-full" />
+      </div>
+
+      <!-- ASH Overlay Toggle -->
+      <div class="bg-[#18181b] border border-[#27272a] rounded-xl px-3.5 py-2.5 flex items-center justify-between">
+        <div>
+          <div class="text-xs font-medium text-zinc-300">ASH Density Curve</div>
+          <div class="text-[11px] font-mono text-zinc-400">10-offset continuous estimate</div>
+        </div>
+        <button id="ashToggleBtn" type="button" role="switch" aria-checked="true" class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent bg-sky-500 transition-colors duration-200 focus:outline-none">
+          <span id="ashToggleKnob" class="pointer-events-none inline-block h-5 w-5 transform rounded-full bg-zinc-950 shadow transition duration-200 translate-x-5"></span>
+        </button>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Main Dashboard Grid -->
+  <main class="flex-1 p-4 sm:p-6 max-w-[1600px] w-full mx-auto grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+
+    <!-- Left Column: Spatial Projections (5 cols on lg) -->
+    <div class="lg:col-span-5 flex flex-col gap-4 sm:gap-5">
+
+      <!-- 2D Chromaticity Wheel Card -->
+      <article class="bg-[#18181b] border border-[#27272a] rounded-2xl p-4 flex flex-col">
+        <div class="flex items-start justify-between gap-2 mb-2">
+          <div>
+            <h2 id="wheelTitle" class="text-sm font-semibold text-zinc-100">2D Chromaticity Wheel</h2>
+            <p id="wheelSubtitle" class="text-xs font-mono text-zinc-400 mt-0.5">CIELAB a*, b* plane (Center ring = Neutral)</p>
+          </div>
+          <span id="wheelBadge" class="text-[11px] font-mono px-2 py-0.5 rounded-md bg-[#111113] border border-[#27272a] text-zinc-300">Polar</span>
+        </div>
+        <div class="relative w-full aspect-square max-h-[370px] mx-auto">
+          <canvas id="wheelCanvas"></canvas>
+        </div>
+      </article>
+
+      <!-- 3D Point Cloud Card -->
+      <article class="bg-[#18181b] border border-[#27272a] rounded-2xl p-4 flex flex-col flex-1">
+        <div class="flex items-center justify-between gap-2 mb-2">
+          <div>
+            <h2 id="cloudTitle" class="text-sm font-semibold text-zinc-100">3D Color Volume</h2>
+            <p id="cloudSubtitle" class="text-xs font-mono text-zinc-400 mt-0.5">Drag to orbit, scroll to zoom</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="resetCamBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-[#111113] hover:bg-[#222226] text-zinc-300 border border-[#27272a] transition-colors">
+              Reset View
+            </button>
+            <button id="spinToggleBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-mono bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 transition-colors">
+              Spin: On
+            </button>
+          </div>
+        </div>
+        <div class="relative w-full h-[310px] sm:h-[340px] rounded-xl overflow-hidden bg-[#131316] border border-[#27272a]/60 cursor-grab active:cursor-grabbing">
+          <canvas id="cloudCanvas"></canvas>
+        </div>
+      </article>
+
+    </div>
+
+    <!-- Right Column: Histograms (7 cols on lg) -->
+    <div class="lg:col-span-7 flex flex-col gap-4 sm:gap-5">
+
+      <!-- Primary Histogram -->
+      <article class="bg-[#18181b] border border-[#27272a] rounded-2xl p-4 flex flex-col">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+          <div>
+            <h2 id="hist1Title" class="text-sm font-semibold text-zinc-100">Hue Histogram</h2>
+            <p id="hist1Subtitle" class="text-xs font-mono text-zinc-400 mt-0.5">0 to 360 deg (Chromatic 89.2%)</p>
+          </div>
+          <span id="hist1Peak" class="text-xs font-mono text-zinc-400">Peak: --</span>
+        </div>
+        <div class="relative w-full h-[225px]">
+          <canvas id="hist1Canvas"></canvas>
+        </div>
+      </article>
+
+      <!-- Secondary Histogram -->
+      <article class="bg-[#18181b] border border-[#27272a] rounded-2xl p-4 flex flex-col">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+          <div>
+            <h2 id="hist2Title" class="text-sm font-semibold text-zinc-100">Chroma Histogram</h2>
+            <p id="hist2Subtitle" class="text-xs font-mono text-zinc-400 mt-0.5">Radial saturation distribution</p>
+          </div>
+          <span id="hist2Peak" class="text-xs font-mono text-zinc-400">Peak: --</span>
+        </div>
+        <div class="relative w-full h-[205px]">
+          <canvas id="hist2Canvas"></canvas>
+        </div>
+      </article>
+
+      <!-- Neutrals / Third Channel Histogram -->
+      <article class="bg-[#18181b] border border-[#27272a] rounded-2xl p-4 flex flex-col">
+        <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+          <div>
+            <h2 id="hist3Title" class="text-sm font-semibold text-zinc-100">Neutrals Lightness</h2>
+            <p id="hist3Subtitle" class="text-xs font-mono text-zinc-400 mt-0.5">C* below threshold (10.8% of image)</p>
+          </div>
+          <span id="hist3Peak" class="text-xs font-mono text-zinc-400">Peak: --</span>
+        </div>
+        <div class="relative w-full h-[205px]">
+          <canvas id="hist3Canvas"></canvas>
+        </div>
+      </article>
+
+    </div>
+  </main>
+
+  <!-- Floating Histogram Tooltip -->
+  <div id="histTooltip" class="fixed pointer-events-none z-50 hidden bg-[#111113]/95 border border-[#3f3f46] rounded-xl px-3 py-2 shadow-xl backdrop-blur-sm">
+    <div id="ttHeader" class="text-[11px] font-mono font-semibold text-sky-400 mb-0.5">Range</div>
+    <div id="ttCount" class="text-xs font-mono text-zinc-200">Pixels: 0</div>
+    <div id="ttPct" class="text-xs font-mono text-zinc-400">Share: 0.0%</div>
+  </div>
+
+  <!-- Drag Overlay -->
+  <div id="dragOverlay" class="fixed inset-0 z-50 hidden bg-[#111113]/85 backdrop-blur-sm border-2 border-dashed border-sky-400 m-4 rounded-3xl flex flex-col items-center justify-center pointer-events-none">
+    <div class="w-14 h-14 rounded-2xl bg-sky-500/20 border border-sky-400/50 flex items-center justify-center mb-3 text-sky-300">
+      <svg class="w-7 h-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <polyline points="17 8 12 3 7 8" />
+        <line x1="12" y1="3" x2="12" y2="15" />
+      </svg>
+    </div>
+    <p class="text-base font-semibold text-zinc-100">Drop Image to Analyze</p>
+    <p class="text-xs font-mono text-zinc-400 mt-1">Supports PNG, JPG, WebP</p>
+  </div>
+
+  <script>
+    /**
+     * Color Space Analyzer
+     * Pure HTML5 Canvas + accurate colorimetry math (sRGB -> CIELAB, OKLCH, RGB, HSV)
+     * Features uniform Bin Phase Shifting, Average Shifted Histogram (ASH) density estimation,
+     * 2D Polar Chromaticity Wheel, and interactive 3D Color Volume point cloud.
+     */
+
+    // =========================================================================
+    // 1. APPLICATION STATE
+    // =========================================================================
+    const state = {
+      space: 'CIELAB',          // 'CIELAB' | 'OKLCH' | 'RGB' | 'HSV'
+      binCount: 48,             // 8 .. 120
+      phaseShiftPct: 0,         // 0 .. 100 (% of 1 bin width)
+      neutralCutoffs: {
+        CIELAB: 12.0,           // Chroma C* in [0..40]
+        OKLCH: 0.04,            // Chroma C in [0..0.15]
+        HSV: 12.0,              // Saturation S in [0..40%]
+        RGB: 0
+      },
+      showASH: true,
+      spin3D: true,
+      camYaw: 0.65,
+      camPitch: 0.42,
+      camZoom: 1.0,
+      imageName: 'Procedural Calibration Target',
+      origWidth: 0,
+      origHeight: 0,
+      sampleCount: 0,
+      // Typed arrays for fast zero-GC iteration across ~40,000 sampled pixels
+      pixels: {
+        r: new Uint8Array(0),
+        g: new Uint8Array(0),
+        b: new Uint8Array(0),
+        // CIELAB
+        labL: new Float32Array(0),
+        labA: new Float32Array(0),
+        labB: new Float32Array(0),
+        labC: new Float32Array(0),
+        labH: new Float32Array(0),
+        // OKLCH
+        okL: new Float32Array(0),
+        okA: new Float32Array(0),
+        okB: new Float32Array(0),
+        okC: new Float32Array(0),
+        okH: new Float32Array(0),
+        // HSV
+        hsvH: new Float32Array(0),
+        hsvS: new Float32Array(0),
+        hsvV: new Float32Array(0),
+      },
+      // Cached histogram geometries for interactive hover tooltips
+      histHitBoxes: {
+        hist1: [],
+        hist2: [],
+        hist3: []
+      }
+    };
+
+    // =========================================================================
+    // 2. COLORIMETRY CONVERSION MATH (ACCURATE D65 & OKLAB)
+    // =========================================================================
+    // Precompute sRGB [0..255] -> Linear sRGB [0..1] LUT
+    const SRGB_TO_LINEAR = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const c = i / 255;
+      SRGB_TO_LINEAR[i] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    }
+
+    function linearToSrgbByte(c) {
+      const clamped = c <= 0 ? 0 : (c >= 1 ? 1 : c);
+      const v = clamped <= 0.0031308
+        ? 12.92 * clamped
+        : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+      return Math.round(v * 255);
+    }
+
+    // D65 reference white
+    const D65_XN = 0.95047;
+    const D65_YN = 1.00000;
+    const D65_ZN = 1.08883;
+    const LAB_EPSILON = 216 / 24389;
+    const LAB_KAPPA = 24389 / 27;
+
+    function labF(t) {
+      return t > LAB_EPSILON ? Math.cbrt(t) : (LAB_KAPPA * t + 16) / 116;
+    }
+
+    function labFInv(t) {
+      const t3 = t * t * t;
+      return t3 > LAB_EPSILON ? t3 : (116 * t - 16) / LAB_KAPPA;
+    }
+
+    // Convert CIELAB (L*, a*, b*) back to clamped CSS rgb(...) string for true perceptual bar colors
+    function cielabToCssRgb(L, a, b) {
+      const fy = (L + 16) / 116;
+      const fx = a / 500 + fy;
+      const fz = fy - b / 200;
+
+      const X = labFInv(fx) * D65_XN;
+      const Y = labFInv(fy) * D65_YN;
+      const Z = labFInv(fz) * D65_ZN;
+
+      // XYZ (D65) -> Linear sRGB
+      const lr =  3.2404542 * X - 1.5371385 * Y - 0.4985314 * Z;
+      const lg = -0.9692660 * X + 1.8760108 * Y + 0.0415560 * Z;
+      const lb =  0.0556434 * X - 0.2040259 * Y + 1.0572252 * Z;
+
+      return `rgb(${linearToSrgbByte(lr)}, ${linearToSrgbByte(lg)}, ${linearToSrgbByte(lb)})`;
+    }
+
+    // Convert OKLCH (L, C, H_deg) back to clamped CSS rgb(...) string (Bjorn Ottosson matrix)
+    function oklchToCssRgb(L, C, hDeg) {
+      const hRad = (hDeg * Math.PI) / 180;
+      const a = C * Math.cos(hRad);
+      const b = C * Math.sin(hRad);
+
+      const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+      const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+      const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+
+      const l = l_ * l_ * l_;
+      const m = m_ * m_ * m_;
+      const s = s_ * s_ * s_;
+
+      const lr = +4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+      const lg = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+      const lb = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+
+      return `rgb(${linearToSrgbByte(lr)}, ${linearToSrgbByte(lg)}, ${linearToSrgbByte(lb)})`;
+    }
+
+    // Convert HSV (H_deg [0..360), S [0..100], V [0..100]) to CSS rgb(...)
+    function hsvToCssRgb(hDeg, sPct, vPct) {
+      const h = ((hDeg % 360) + 360) % 360;
+      const s = Math.max(0, Math.min(1, sPct / 100));
+      const v = Math.max(0, Math.min(1, vPct / 100));
+      const c = v * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = v - c;
+      let r1 = 0, g1 = 0, b1 = 0;
+      if (h < 60) { r1 = c; g1 = x; b1 = 0; }
+      else if (h < 120) { r1 = x; g1 = c; b1 = 0; }
+      else if (h < 180) { r1 = 0; g1 = c; b1 = x; }
+      else if (h < 240) { r1 = 0; g1 = x; b1 = c; }
+      else if (h < 300) { r1 = x; g1 = 0; b1 = c; }
+      else { r1 = c; g1 = 0; b1 = x; }
+      return `rgb(${Math.round((r1 + m) * 255)}, ${Math.round((g1 + m) * 255)}, ${Math.round((b1 + m) * 255)})`;
+    }
+
+    /**
+     * Process raw RGBA pixel buffer from an offscreen canvas into all 4 color space representations.
+     */
+    function analyzeImageData(imageData) {
+      const data = imageData.data;
+      const totalPixels = imageData.width * imageData.height;
+
+      const rArr = new Uint8Array(totalPixels);
+      const gArr = new Uint8Array(totalPixels);
+      const bArr = new Uint8Array(totalPixels);
+
+      const labL = new Float32Array(totalPixels);
+      const labA = new Float32Array(totalPixels);
+      const labB = new Float32Array(totalPixels);
+      const labC = new Float32Array(totalPixels);
+      const labH = new Float32Array(totalPixels);
+
+      const okL = new Float32Array(totalPixels);
+      const okA = new Float32Array(totalPixels);
+      const okB = new Float32Array(totalPixels);
+      const okC = new Float32Array(totalPixels);
+      const okH = new Float32Array(totalPixels);
+
+      const hsvH = new Float32Array(totalPixels);
+      const hsvS = new Float32Array(totalPixels);
+      const hsvV = new Float32Array(totalPixels);
+
+      const RAD_TO_DEG = 180 / Math.PI;
+
+      for (let i = 0; i < totalPixels; i++) {
+        const idx = i * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+
+        rArr[i] = r;
+        gArr[i] = g;
+        bArr[i] = b;
+
+        const lr = SRGB_TO_LINEAR[r];
+        const lg = SRGB_TO_LINEAR[g];
+        const lb = SRGB_TO_LINEAR[b];
+
+        // 1. CIELAB (D65)
+        const X = (0.4124564 * lr + 0.3575761 * lg + 0.1804375 * lb) / D65_XN;
+        const Y = (0.2126729 * lr + 0.7151522 * lg + 0.0721750 * lb) / D65_YN;
+        const Z = (0.0193339 * lr + 0.1191920 * lg + 0.9503041 * lb) / D65_ZN;
+
+        const fx = labF(X);
+        const fy = labF(Y);
+        const fz = labF(Z);
+
+        const L = 116 * fy - 16;
+        const a = 500 * (fx - fy);
+        const bb = 200 * (fy - fz);
+        const C = Math.hypot(a, bb);
+        let hLab = Math.atan2(bb, a) * RAD_TO_DEG;
+        if (hLab < 0) hLab += 360;
+
+        labL[i] = L;
+        labA[i] = a;
+        labB[i] = bb;
+        labC[i] = C;
+        labH[i] = hLab;
+
+        // 2. OKLCH (Bjorn Ottosson forward transform)
+        const l = 0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb;
+        const m = 0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb;
+        const s = 0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb;
+
+        const l_ = Math.cbrt(l);
+        const m_ = Math.cbrt(m);
+        const s_ = Math.cbrt(s);
+
+        const oL = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_;
+        const oA = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_;
+        const oB = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_;
+        const oC = Math.hypot(oA, oB);
+        let hOk = Math.atan2(oB, oA) * RAD_TO_DEG;
+        if (hOk < 0) hOk += 360;
+
+        okL[i] = oL;
+        okA[i] = oA;
+        okB[i] = oB;
+        okC[i] = oC;
+        okH[i] = hOk;
+
+        // 3. HSV
+        const rn = r / 255;
+        const gn = g / 255;
+        const bn = b / 255;
+        const max = Math.max(rn, gn, bn);
+        const min = Math.min(rn, gn, bn);
+        const d = max - min;
+
+        let hHsv = 0;
+        if (d !== 0) {
+          if (max === rn) hHsv = 60 * (((gn - bn) / d) % 6);
+          else if (max === gn) hHsv = 60 * ((bn - rn) / d + 2);
+          else hHsv = 60 * ((rn - gn) / d + 4);
+        }
+        if (hHsv < 0) hHsv += 360;
+
+        const sHsv = max === 0 ? 0 : (d / max) * 100;
+        const vHsv = max * 100;
+
+        hsvH[i] = hHsv;
+        hsvS[i] = sHsv;
+        hsvV[i] = vHsv;
+      }
+
+      state.sampleCount = totalPixels;
+      state.pixels = {
+        r: rArr, g: gArr, b: bArr,
+        labL, labA, labB, labC, labH,
+        okL, okA, okB, okC, okH,
+        hsvH, hsvS, hsvV
+      };
+
+      document.getElementById('sampleStats').textContent =
+        `${state.origWidth}×${state.origHeight} px · ${totalPixels.toLocaleString()} samples`;
+    }
+
+    // =========================================================================
+    // 3. PROCEDURAL CALIBRATION TEST IMAGE & IMAGE LOADER
+    // =========================================================================
+    function generateCalibrationImage() {
+      const w = 240;
+      const h = 180;
+      const offscreen = document.createElement('canvas');
+      offscreen.width = w;
+      offscreen.height = h;
+      const ctx = offscreen.getContext('2d');
+
+      // Deep dark studio backdrop
+      ctx.fillStyle = '#0e0f12';
+      ctx.fillRect(0, 0, w, h);
+
+      // Rich radial light blooms (Warm crimson, amber gold, cyan-teal, cobalt blue, violet)
+      const blooms = [
+        { x: 0.22, y: 0.30, r: 0.45, c0: 'rgba(244, 42, 78, 0.95)', c1: 'rgba(244, 42, 78, 0)' },
+        { x: 0.46, y: 0.24, r: 0.38, c0: 'rgba(245, 194, 56, 0.92)', c1: 'rgba(245, 194, 56, 0)' },
+        { x: 0.78, y: 0.34, r: 0.48, c0: 'rgba(18, 92, 232, 0.96)', c1: 'rgba(18, 92, 232, 0)' },
+        { x: 0.32, y: 0.74, r: 0.42, c0: 'rgba(16, 212, 218, 0.90)', c1: 'rgba(16, 212, 218, 0)' },
+        { x: 0.68, y: 0.72, r: 0.40, c0: 'rgba(148, 52, 215, 0.88)', c1: 'rgba(148, 52, 215, 0)' },
+      ];
+
+      ctx.globalCompositeOperation = 'screen';
+      for (const b of blooms) {
+        const rad = Math.max(w, h) * b.r;
+        const grad = ctx.createRadialGradient(w * b.x, h * b.y, 2, w * b.x, h * b.y, rad);
+        grad.addColorStop(0, b.c0);
+        grad.addColorStop(1, b.c1);
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      // Crisp geometric calibration bars & neutral highlight patch (~11% neutral area)
+      ctx.globalCompositeOperation = 'source-over';
+
+      // Neutral white/light-gray specular card
+      ctx.fillStyle = '#e4e4e7';
+      ctx.beginPath();
+      ctx.roundRect(w * 0.74, h * 0.73, w * 0.21, h * 0.19, 6);
+      ctx.fill();
+
+      // Charcoal shadow block
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.roundRect(w * 0.05, h * 0.75, w * 0.14, h * 0.17, 6);
+      ctx.fill();
+
+      // Saturated accent stripes
+      const stripes = ['#ff2957', '#ff9f1c', '#2ec4b6', '#3a86ff', '#8338ec'];
+      stripes.forEach((col, idx) => {
+        ctx.fillStyle = col;
+        ctx.fillRect(w * (0.28 + idx * 0.085), h * 0.47, w * 0.065, h * 0.11);
+      });
+
+      state.imageName = 'Procedural Calibration Target';
+      state.origWidth = 1920;
+      state.origHeight = 1440;
+      document.getElementById('imageNameLabel').textContent = state.imageName;
+      document.getElementById('imageDimLabel').textContent = '1920 × 1440 (Synthetic)';
+
+      drawThumbnail(offscreen);
+      const imgData = ctx.getImageData(0, 0, w, h);
+      analyzeImageData(imgData);
+      renderAll();
+    }
+
+    function drawThumbnail(sourceCanvasOrImg) {
+      const thumb = document.getElementById('thumbCanvas');
+      thumb.width = 96;
+      thumb.height = 80;
+      const tctx = thumb.getContext('2d');
+      tctx.clearRect(0, 0, 96, 80);
+      tctx.drawImage(sourceCanvasOrImg, 0, 0, 96, 80);
+    }
+
+    function handleImageFile(file) {
+      if (!file || !file.type.startsWith('image/')) return;
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = () => {
+          state.imageName = file.name;
+          state.origWidth = img.naturalWidth;
+          state.origHeight = img.naturalHeight;
+
+          // Downsample cleanly to ~40,000 pixels max while preserving aspect ratio
+          const MAX_PIXELS = 40000;
+          const total = img.naturalWidth * img.naturalHeight;
+          const scale = total > MAX_PIXELS ? Math.sqrt(MAX_PIXELS / total) : 1;
+          const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+          const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+          const offscreen = document.createElement('canvas');
+          offscreen.width = targetW;
+          offscreen.height = targetH;
+          const ctx = offscreen.getContext('2d');
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+
+          document.getElementById('imageNameLabel').textContent = state.imageName;
+          document.getElementById('imageDimLabel').textContent = `${state.origWidth} × ${state.origHeight}`;
+
+          drawThumbnail(img);
+          const imgData = ctx.getImageData(0, 0, targetW, targetH);
+          analyzeImageData(imgData);
+          renderAll();
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    // =========================================================================
+    // 4. HISTOGRAM BINNING WITH PHASE SHIFT & ASH (AVERAGE SHIFTED HISTOGRAM)
+    // =========================================================================
+    /**
+     * Computes a discrete histogram with uniform bin width and phase shift,
+     * plus an optional 10-offset Average Shifted Histogram (ASH) smooth density curve.
+     *
+     * @param {Float32Array|Uint8Array} values - Data values
+     * @param {Uint8Array|null} mask - Optional mask (1 = include, 0 = skip)
+     * @param {number} minVal - Domain minimum (e.g., 0)
+     * @param {number} maxVal - Domain maximum (e.g., 360 or 255)
+     * @param {number} binCount - Number of bins N
+     * @param {number} phaseFrac - Phase offset in [0, 1) as a fraction of binWidth
+     * @param {boolean} circular - True for angular axes (0..360 wrap-around), false for linear axes
+     * @param {boolean} computeASH - Whether to compute 10-sub-offset ASH curve
+     */
+    function computeShiftedHistogram(values, mask, minVal, maxVal, binCount, phaseFrac, circular, computeASH) {
+      const span = maxVal - minVal;
+      const binWidth = span / binCount;
+      const shift = phaseFrac * binWidth;
+
+      const counts = new Float64Array(binCount);
+      let validTotal = 0;
+
+      for (let i = 0; i < values.length; i++) {
+        if (mask && mask[i] === 0) continue;
+        validTotal++;
+
+        let v = values[i] - minVal;
+        if (circular) {
+          // Wrap around [0, span)
+          v = (((v - shift) % span) + span) % span;
+          const b = Math.min(binCount - 1, Math.floor(v / binWidth));
+          counts[b]++;
+        } else {
+          // Linear shifted grid: bin k spans [minVal + shift + k*binWidth, minVal + shift + (k+1)*binWidth)
+          // Values below shift wrap to the trailing partial bin or clamp cleanly
+          let shiftedV = (((v - shift) % span) + span) % span;
+          const b = Math.min(binCount - 1, Math.floor(shiftedV / binWidth));
+          counts[b]++;
+        }
+      }
+
+      // Build bin metadata
+      const bins = [];
+      for (let k = 0; k < binCount; k++) {
+        let start = minVal + shift + k * binWidth;
+        let end = start + binWidth;
+        let center = start + binWidth * 0.5;
+        if (circular) {
+          start = ((start % span) + span) % span;
+          end = ((end % span) + span) % span;
+          center = ((center % span) + span) % span;
+        } else {
+          if (start >= maxVal) start -= span;
+          if (end > maxVal) end -= span;
+          if (center >= maxVal) center -= span;
+        }
+        const pct = validTotal > 0 ? (counts[k] / validTotal) * 100 : 0;
+        bins.push({
+          index: k,
+          start,
+          end,
+          center,
+          count: counts[k],
+          pct
+        });
+      }
+
+      // Average Shifted Histogram (ASH) across M = 10 sub-bin offsets
+      let ashCurve = null;
+      if (computeASH && validTotal > 0) {
+        const M = 10;
+        const subCount = binCount * M;
+        const subBins = new Float64Array(subCount);
+        const subWidth = span / subCount;
+
+        for (let i = 0; i < values.length; i++) {
+          if (mask && mask[i] === 0) continue;
+          let v = (((values[i] - minVal) % span) + span) % span;
+          const sb = Math.min(subCount - 1, Math.floor(v / subWidth));
+          subBins[sb]++;
+        }
+
+        // Triangular kernel over [-M+1 .. M-1] sub-bins simulates averaging M shifted histograms
+        ashCurve = new Float64Array(subCount);
+        for (let j = 0; j < subCount; j++) {
+          let weightedSum = 0;
+          for (let d = -(M - 1); d <= (M - 1); d++) {
+            const w = 1 - Math.abs(d) / M;
+            let idx = j + d;
+            if (circular) {
+              idx = ((idx % subCount) + subCount) % subCount;
+              weightedSum += w * subBins[idx];
+            } else if (idx >= 0 && idx < subCount) {
+              weightedSum += w * subBins[idx];
+            }
+          }
+          // Convert sub-bin density to equivalent bin percentage scale
+          ashCurve[j] = (weightedSum / validTotal) * 100;
+        }
+      }
+
+      return { bins, validTotal, ashCurve, binWidth, shift };
+    }
+
+    // =========================================================================
+    // 5. CANVAS HELPERS & RENDERING PIPELINE
+    // =========================================================================
+    function setupCanvasDPI(canvas) {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(10, Math.round(rect.width * dpr));
+      const h = Math.max(10, Math.round(rect.height * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const ctx = canvas.getContext('2d');
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return { ctx, width: rect.width, height: rect.height };
+    }
+
+    /**
+     * Render a single histogram canvas with subtle grid lines, crisp monospace axes,
+     * true perceptual bar fills, optional ASH polyline overlay, and hover hitboxes.
+     */
+    function renderHistogramCanvas(canvasId, hitKey, histData, options) {
+      const canvas = document.getElementById(canvasId);
+      const { ctx, width, height } = setupCanvasDPI(canvas);
+      ctx.clearRect(0, 0, width, height);
+
+      const padLeft = 42;
+      const padRight = 14;
+      const padTop = 12;
+      const padBottom = 26;
+      const plotW = Math.max(10, width - padLeft - padRight);
+      const plotH = Math.max(10, height - padTop - padBottom);
+
+      const { bins, ashCurve } = histData;
+      const { minVal, maxVal, ticks, formatTick, getBarColor, unitSuffix } = options;
+
+      // Determine vertical scale
+      let maxPct = 5;
+      for (let i = 0; i < bins.length; i++) {
+        if (bins[i].pct > maxPct) maxPct = bins[i].pct;
+      }
+      if (ashCurve) {
+        for (let i = 0; i < ashCurve.length; i++) {
+          if (ashCurve[i] > maxPct) maxPct = ashCurve[i];
+        }
+      }
+      maxPct *= 1.12; // Headroom
+
+      // Horizontal grid lines & Y-axis labels
+      ctx.strokeStyle = '#27272a';
+      ctx.lineWidth = 1;
+      ctx.fillStyle = '#71717a';
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+
+      const ySteps = 4;
+      for (let s = 0; s <= ySteps; s++) {
+        const frac = s / ySteps;
+        const y = padTop + plotH - frac * plotH;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, Math.round(y) + 0.5);
+        ctx.lineTo(padLeft + plotW, Math.round(y) + 0.5);
+        ctx.stroke();
+
+        const labelVal = (frac * maxPct).toFixed(maxPct < 10 ? 1 : 0) + '%';
+        ctx.fillText(labelVal, padLeft - 6, y);
+      }
+
+      // Vertical grid lines & X-axis labels
+      const span = maxVal - minVal;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      for (const t of ticks) {
+        const frac = (t - minVal) / span;
+        const x = padLeft + frac * plotW;
+        ctx.strokeStyle = '#232327';
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, padTop);
+        ctx.lineTo(Math.round(x) + 0.5, padTop + plotH);
+        ctx.stroke();
+
+        ctx.fillStyle = '#8e8e98';
+        ctx.fillText(formatTick(t), x, padTop + plotH + 7);
+      }
+
+      // Draw Histogram Bars
+      const hitBoxes = [];
+      const barSlotW = plotW / bins.length;
+      const gap = bins.length > 72 ? 0.5 : 1.2;
+
+      for (let i = 0; i < bins.length; i++) {
+        const bin = bins[i];
+        const barH = (bin.pct / maxPct) * plotH;
+        const x = padLeft + i * barSlotW + gap * 0.5;
+        const w = Math.max(1, barSlotW - gap);
+        const y = padTop + plotH - barH;
+
+        ctx.fillStyle = getBarColor(bin);
+        if (barH > 0.5) {
+          ctx.fillRect(x, y, w, barH);
+        }
+
+        hitBoxes.push({
+          x: padLeft + i * barSlotW,
+          y: padTop,
+          w: barSlotW,
+          h: plotH,
+          bin,
+          unitSuffix
+        });
+      }
+
+      state.histHitBoxes[hitKey] = hitBoxes;
+
+      // Draw ASH (Average Shifted Histogram) Smooth Density Polyline
+      if (ashCurve && ashCurve.length > 1) {
+        ctx.save();
+        ctx.beginPath();
+        const subLen = ashCurve.length;
+        for (let j = 0; j < subLen; j++) {
+          const x = padLeft + ((j + 0.5) / subLen) * plotW;
+          const y = padTop + plotH - (ashCurve[j] / maxPct) * plotH;
+          if (j === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = 'rgba(244, 244, 245, 0.92)';
+        ctx.lineWidth = 1.75;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+
+        // Subtle cyan glow underneath
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Crisp bottom axis baseline
+      ctx.strokeStyle = '#3f3f46';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padLeft, padTop + plotH + 0.5);
+      ctx.lineTo(padLeft + plotW, padTop + plotH + 0.5);
+      ctx.stroke();
+    }
+
+    /**
+     * Render 2D Chromaticity Wheel (Polar plot in CIELAB, OKLCH, HSV; RG chromaticity in RGB)
+     */
+    function renderWheelCanvas() {
+      const canvas = document.getElementById('wheelCanvas');
+      const { ctx, width, height } = setupCanvasDPI(canvas);
+      ctx.clearRect(0, 0, width, height);
+
+      const cx = width / 2;
+      const cy = height / 2;
+      const radius = Math.min(cx, cy) - 28;
+      const space = state.space;
+
+      if (space === 'RGB') {
+        // RG Chromaticity Plane
+        const size = radius * 1.65;
+        const left = cx - size / 2;
+        const top = cy - size / 2;
+
+        ctx.strokeStyle = '#27272a';
+        ctx.lineWidth = 1;
+        for (let i = 0; i <= 4; i++) {
+          const p = (i / 4) * size;
+          ctx.beginPath();
+          ctx.moveTo(left + p, top);
+          ctx.lineTo(left + p, top + size);
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(left, top + p);
+          ctx.lineTo(left + size, top + p);
+          ctx.stroke();
+        }
+
+        ctx.fillStyle = '#8e8e98';
+        ctx.font = '10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('Red Channel (0 to 255)', cx, top + size + 14);
+        ctx.save();
+        ctx.translate(left - 14, cy);
+        ctx.rotate(-Math.PI / 2);
+        ctx.fillText('Green Channel (0 to 255)', 0, 0);
+        ctx.restore();
+
+        const { r, g, b } = state.pixels;
+        const step = Math.max(1, Math.floor(state.sampleCount / 16000));
+        for (let i = 0; i < state.sampleCount; i += step) {
+          const px = left + (r[i] / 255) * size;
+          const py = top + size - (g[i] / 255) * size;
+          ctx.fillStyle = `rgb(${r[i]},${g[i]},${b[i]})`;
+          ctx.fillRect(px, py, 1.8, 1.8);
+        }
+        return;
+      }
+
+      // Polar Chromaticity Wheel for CIELAB, OKLCH, HSV
+      const ringCount = 5;
+      ctx.strokeStyle = '#27272a';
+      ctx.lineWidth = 1;
+      for (let r = 1; r <= ringCount; r++) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, (r / ringCount) * radius, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      // 30-degree radial spokes and labels (0 to 330)
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#71717a';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (let deg = 0; deg < 360; deg += 30) {
+        const rad = (deg * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+
+        ctx.strokeStyle = '#232328';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + cos * radius, cy - sin * radius);
+        ctx.stroke();
+
+        const labelR = radius + 15;
+        ctx.fillText(String(deg), cx + cos * labelR, cy - sin * labelR);
+      }
+
+      // Plot sampled pixels
+      const { r, g, b, labA, labB, okA, okB, hsvH, hsvS } = state.pixels;
+      const maxChroma = space === 'CIELAB' ? 135 : (space === 'OKLCH' ? 0.36 : 100);
+      const step = Math.max(1, Math.floor(state.sampleCount / 18000));
+
+      for (let i = 0; i < state.sampleCount; i += step) {
+        let nx = 0, ny = 0;
+        if (space === 'CIELAB') {
+          nx = labA[i] / maxChroma;
+          ny = labB[i] / maxChroma;
+        } else if (space === 'OKLCH') {
+          nx = okA[i] / maxChroma;
+          ny = okB[i] / maxChroma;
+        } else if (space === 'HSV') {
+          const rad = (hsvH[i] * Math.PI) / 180;
+          const sr = hsvS[i] / maxChroma;
+          nx = sr * Math.cos(rad);
+          ny = sr * Math.sin(rad);
+        }
+
+        const mag = Math.hypot(nx, ny);
+        if (mag > 1) {
+          nx /= mag;
+          ny /= mag;
+        }
+
+        const px = cx + nx * radius;
+        const py = cy - ny * radius;
+        ctx.fillStyle = `rgb(${r[i]},${g[i]},${b[i]})`;
+        ctx.fillRect(px - 0.9, py - 0.9, 1.8, 1.8);
+      }
+
+      // Dashed Neutral Cutoff Ring
+      const cutoffVal = state.neutralCutoffs[space];
+      const cutoffRadius = Math.min(radius, (cutoffVal / maxChroma) * radius);
+      if (cutoffRadius > 1) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(244, 244, 245, 0.72)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.arc(cx, cy, cutoffRadius, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    /**
+     * Render Interactive 3D Point Cloud with perspective projection & wireframe reference
+     */
+    function render3DCloudCanvas() {
+      const canvas = document.getElementById('cloudCanvas');
+      const { ctx, width, height } = setupCanvasDPI(canvas);
+      ctx.clearRect(0, 0, width, height);
+
+      const cx = width / 2;
+      const cy = height / 2 + 10;
+      const scale = Math.min(width, height) * 0.42 * state.camZoom;
+
+      const cosY = Math.cos(state.camYaw);
+      const sinY = Math.sin(state.camYaw);
+      const cosP = Math.cos(state.camPitch);
+      const sinP = Math.sin(state.camPitch);
+
+      // Project normalized 3D point (x, y, z in [-1, 1]) to 2D screen space
+      function project(x, y, z) {
+        // Rotate around vertical Y-axis (yaw)
+        const x1 = x * cosY - z * sinY;
+        const z1 = x * sinY + z * cosY;
+        // Rotate around horizontal X-axis (pitch)
+        const y2 = y * cosP - z1 * sinP;
+        const z2 = y * sinP + z1 * cosP;
+
+        const fov = 2.8;
+        const depth = fov / (fov + z2 + 1.2);
+        return {
+          sx: cx + x1 * scale * depth,
+          sy: cy - y2 * scale * depth,
+          z: z2,
+          depth
+        };
+      }
+
+      const space = state.space;
+
+      // Draw 3D Reference Wireframe (Cube for RGB, Cylinder for Polar spaces)
+      ctx.strokeStyle = '#27272a';
+      ctx.lineWidth = 1;
+
+      if (space === 'RGB') {
+        const corners = [
+          [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
+          [-1, -1,  1], [1, -1,  1], [1, 1,  1], [-1, 1,  1]
+        ].map(c => project(c[0], c[1], c[2]));
+
+        const edges = [
+          [0,1],[1,2],[2,3],[3,0],
+          [4,5],[5,6],[6,7],[7,4],
+          [0,4],[1,5],[2,6],[3,7]
+        ];
+        for (const [a, b] of edges) {
+          ctx.beginPath();
+          ctx.moveTo(corners[a].sx, corners[a].sy);
+          ctx.lineTo(corners[b].sx, corners[b].sy);
+          ctx.stroke();
+        }
+      } else {
+        // Top & bottom rings + vertical axis
+        for (const yLevel of [-0.85, 0.85]) {
+          ctx.beginPath();
+          for (let s = 0; s <= 48; s++) {
+            const ang = (s / 48) * Math.PI * 2;
+            const p = project(Math.cos(ang) * 0.95, yLevel, Math.sin(ang) * 0.95);
+            if (s === 0) ctx.moveTo(p.sx, p.sy);
+            else ctx.lineTo(p.sx, p.sy);
+          }
+          ctx.stroke();
+        }
+        const bot = project(0, -0.85, 0);
+        const top = project(0, 0.85, 0);
+        ctx.beginPath();
+        ctx.moveTo(bot.sx, bot.sy);
+        ctx.lineTo(top.sx, top.sy);
+        ctx.stroke();
+      }
+
+      // Sample & Depth-Sort 3D Points
+      const maxPts = 4200;
+      const step = Math.max(1, Math.floor(state.sampleCount / maxPts));
+      const { r, g, b, labL, labA, labB, okL, okA, okB, hsvH, hsvS, hsvV } = state.pixels;
+
+      const projectedPoints = [];
+      for (let i = 0; i < state.sampleCount; i += step) {
+        let nx = 0, ny = 0, nz = 0;
+        if (space === 'CIELAB') {
+          nx = labA[i] / 128;
+          nz = labB[i] / 128;
+          ny = (labL[i] / 50) - 1;
+        } else if (space === 'OKLCH') {
+          nx = okA[i] / 0.35;
+          nz = okB[i] / 0.35;
+          ny = okL[i] * 1.8 - 0.9;
+        } else if (space === 'HSV') {
+          const rad = (hsvH[i] * Math.PI) / 180;
+          const sr = hsvS[i] / 100;
+          nx = sr * Math.cos(rad);
+          nz = sr * Math.sin(rad);
+          ny = (hsvV[i] / 50) - 1;
+        } else if (space === 'RGB') {
+          nx = (r[i] / 127.5) - 1;
+          ny = (g[i] / 127.5) - 1;
+          nz = (b[i] / 127.5) - 1;
+        }
+
+        const p = project(nx, ny * 0.85, nz);
+        projectedPoints.push({
+          sx: p.sx,
+          sy: p.sy,
+          z: p.z,
+          size: Math.max(1.4, 2.3 * p.depth),
+          color: `rgb(${r[i]},${g[i]},${b[i]})`
+        });
+      }
+
+      // Painter's algorithm sort (far to near)
+      projectedPoints.sort((a, b) => b.z - a.z);
+
+      for (let i = 0; i < projectedPoints.length; i++) {
+        const pt = projectedPoints[i];
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(pt.sx - pt.size * 0.5, pt.sy - pt.size * 0.5, pt.size, pt.size);
+      }
+
+      // Axis Labels
+      ctx.font = '10px "JetBrains Mono", monospace';
+      ctx.fillStyle = '#a1a1aa';
+      ctx.textAlign = 'center';
+
+      if (space === 'RGB') {
+        const pR = project(1.15, -1, -1);
+        const pG = project(-1, 1.15, -1);
+        const pB = project(-1, -1, 1.15);
+        ctx.fillText('R', pR.sx, pR.sy);
+        ctx.fillText('G', pG.sx, pG.sy);
+        ctx.fillText('B', pB.sx, pB.sy);
+      } else {
+        const topLabel = space === 'HSV' ? 'V+' : 'L*+';
+        const aLabel = space === 'HSV' ? '0°' : 'a*+';
+        const bLabel = space === 'HSV' ? '90°' : 'b*+';
+        const pTop = project(0, 1.02, 0);
+        const pA = project(1.12, 0, 0);
+        const pB = project(0, 0, 1.12);
+        ctx.fillText(topLabel, pTop.sx, pTop.sy);
+        ctx.fillText(aLabel, pA.sx, pA.sy);
+        ctx.fillText(bLabel, pB.sx, pB.sy);
+      }
+    }
+
+    // =========================================================================
+    // 6. MASTER UPDATE ORCHESTRATOR
+    // =========================================================================
+    function renderAll() {
+      if (state.sampleCount === 0) return;
+
+      const space = state.space;
+      const binCount = state.binCount;
+      const phaseFrac = state.phaseShiftPct / 100;
+      const showASH = state.showASH;
+      const n = state.sampleCount;
+
+      renderWheelCanvas();
+      render3DCloudCanvas();
+
+      if (space === 'RGB') {
+        // RGB Mode: 3 independent channel histograms (Red, Green, Blue)
+        const hR = computeShiftedHistogram(state.pixels.r, null, 0, 256, binCount, phaseFrac, false, showASH);
+        const hG = computeShiftedHistogram(state.pixels.g, null, 0, 256, binCount, phaseFrac, false, showASH);
+        const hB = computeShiftedHistogram(state.pixels.b, null, 0, 256, binCount, phaseFrac, false, showASH);
+
+        document.getElementById('wheelTitle').textContent = '2D Chromaticity Projection';
+        document.getElementById('wheelSubtitle').textContent = 'Red vs Green channel plane';
+        document.getElementById('wheelBadge').textContent = 'Cartesian';
+
+        document.getElementById('hist1Title').textContent = 'Red Channel Histogram';
+        document.getElementById('hist1Subtitle').textContent = 'Intensity range 0 to 255';
+        document.getElementById('hist2Title').textContent = 'Green Channel Histogram';
+        document.getElementById('hist2Subtitle').textContent = 'Intensity range 0 to 255';
+        document.getElementById('hist3Title').textContent = 'Blue Channel Histogram';
+        document.getElementById('hist3Subtitle').textContent = 'Intensity range 0 to 255';
+
+        const rgbTicks = [0, 64, 128, 192, 255];
+        const fmtRgb = (v) => String(Math.round(v));
+
+        renderHistogramCanvas('hist1Canvas', 'hist1', hR, {
+          minVal: 0, maxVal: 256, ticks: rgbTicks, formatTick: fmtRgb, unitSuffix: '',
+          getBarColor: (bin) => `rgb(${Math.round(bin.center)}, 36, 48)`
+        });
+        renderHistogramCanvas('hist2Canvas', 'hist2', hG, {
+          minVal: 0, maxVal: 256, ticks: rgbTicks, formatTick: fmtRgb, unitSuffix: '',
+          getBarColor: (bin) => `rgb(32, ${Math.round(bin.center)}, 84)`
+        });
+        renderHistogramCanvas('hist3Canvas', 'hist3', hB, {
+          minVal: 0, maxVal: 256, ticks: rgbTicks, formatTick: fmtRgb, unitSuffix: '',
+          getBarColor: (bin) => `rgb(38, 102, ${Math.round(bin.center)})`
+        });
+
+        updatePeakBadge('hist1Peak', hR.bins, '');
+        updatePeakBadge('hist2Peak', hG.bins, '');
+        updatePeakBadge('hist3Peak', hB.bins, '');
+        return;
+      }
+
+      // Polar Spaces: CIELAB, OKLCH, HSV
+      const cutoff = state.neutralCutoffs[space];
+      const chromaArr = space === 'CIELAB' ? state.pixels.labC : (space === 'OKLCH' ? state.pixels.okC : state.pixels.hsvS);
+      const hueArr = space === 'CIELAB' ? state.pixels.labH : (space === 'OKLCH' ? state.pixels.okH : state.pixels.hsvH);
+      const lightArr = space === 'CIELAB' ? state.pixels.labL : (space === 'OKLCH' ? state.pixels.okL : state.pixels.hsvV);
+
+      const chromMask = new Uint8Array(n);
+      const neutMask = new Uint8Array(n);
+      let chromCount = 0;
+
+      for (let i = 0; i < n; i++) {
+        if (chromaArr[i] >= cutoff) {
+          chromMask[i] = 1;
+          chromCount++;
+        } else {
+          neutMask[i] = 1;
+        }
+      }
+
+      const chromPct = ((chromCount / n) * 100).toFixed(1);
+      const neutPct = (((n - chromCount) / n) * 100).toFixed(1);
+
+      // Update Header Subtitles
+      if (space === 'CIELAB') {
+        document.getElementById('wheelTitle').textContent = '2D Color Wheel';
+        document.getElementById('wheelSubtitle').textContent = `CIELAB a*, b* plane (Center ring = Neutral C* < ${cutoff.toFixed(1)})`;
+        document.getElementById('hist1Title').textContent = 'Hue Histogram';
+        document.getElementById('hist1Subtitle').textContent = `0 to 360 deg (Chromatic ${chromPct}%)`;
+        document.getElementById('hist2Title').textContent = 'Chroma Histogram';
+        document.getElementById('hist2Subtitle').textContent = 'CIELAB C* magnitude (0 to 140)';
+        document.getElementById('hist3Title').textContent = 'Neutrals Lightness';
+        document.getElementById('hist3Subtitle').textContent = `C* < ${cutoff.toFixed(1)} (${neutPct}% of image)`;
+      } else if (space === 'OKLCH') {
+        document.getElementById('wheelTitle').textContent = '2D Color Wheel';
+        document.getElementById('wheelSubtitle').textContent = `OKLCH Polar Plane (Center ring = Neutral C < ${cutoff.toFixed(3)})`;
+        document.getElementById('hist1Title').textContent = 'Hue Histogram';
+        document.getElementById('hist1Subtitle').textContent = `0 to 360 deg (Chromatic ${chromPct}%)`;
+        document.getElementById('hist2Title').textContent = 'Chroma Histogram';
+        document.getElementById('hist2Subtitle').textContent = 'OKLCH C magnitude (0.00 to 0.36)';
+        document.getElementById('hist3Title').textContent = 'Neutrals Lightness';
+        document.getElementById('hist3Subtitle').textContent = `C < ${cutoff.toFixed(3)} (${neutPct}% of image)`;
+      } else if (space === 'HSV') {
+        document.getElementById('wheelTitle').textContent = '2D Color Wheel';
+        document.getElementById('wheelSubtitle').textContent = `HSV Polar Plane (Center ring = Neutral S < ${cutoff.toFixed(0)}%)`;
+        document.getElementById('hist1Title').textContent = 'Hue Histogram';
+        document.getElementById('hist1Subtitle').textContent = `0 to 360 deg (Chromatic ${chromPct}%)`;
+        document.getElementById('hist2Title').textContent = 'Saturation Histogram';
+        document.getElementById('hist2Subtitle').textContent = 'HSV S percentage (0% to 100%)';
+        document.getElementById('hist3Title').textContent = 'Neutrals Value';
+        document.getElementById('hist3Subtitle').textContent = `S < ${cutoff.toFixed(0)}% (${neutPct}% of image)`;
+      }
+      document.getElementById('wheelBadge').textContent = 'Polar';
+
+      // 1. Hue Histogram (Circular 0..360)
+      const hHue = computeShiftedHistogram(hueArr, chromMask, 0, 360, binCount, phaseFrac, true, showASH);
+      renderHistogramCanvas('hist1Canvas', 'hist1', hHue, {
+        minVal: 0,
+        maxVal: 360,
+        ticks: [0, 45, 90, 135, 180, 225, 270, 315, 360],
+        formatTick: (v) => `${v}°`,
+        unitSuffix: '°',
+        getBarColor: (bin) => {
+          const rad = (bin.center * Math.PI) / 180;
+          if (space === 'CIELAB') {
+            return cielabToCssRgb(64, 58 * Math.cos(rad), 58 * Math.sin(rad));
+          } else if (space === 'OKLCH') {
+            return oklchToCssRgb(0.70, 0.16, bin.center);
+          } else {
+            return hsvToCssRgb(bin.center, 85, 95);
+          }
+        }
+      });
+      updatePeakBadge('hist1Peak', hHue.bins, '°');
+
+      // 2. Chroma / Saturation Histogram
+      const cMax = space === 'CIELAB' ? 140 : (space === 'OKLCH' ? 0.36 : 100);
+      const cTicks = space === 'CIELAB'
+        ? [0, 28, 56, 84, 112, 140]
+        : (space === 'OKLCH' ? [0, 0.09, 0.18, 0.27, 0.36] : [0, 20, 40, 60, 80, 100]);
+      const hChroma = computeShiftedHistogram(chromaArr, null, 0, cMax, binCount, phaseFrac, false, showASH);
+      renderHistogramCanvas('hist2Canvas', 'hist2', hChroma, {
+        minVal: 0,
+        maxVal: cMax,
+        ticks: cTicks,
+        formatTick: (v) => space === 'OKLCH' ? v.toFixed(2) : (space === 'HSV' ? `${v}%` : String(v)),
+        unitSuffix: space === 'HSV' ? '%' : '',
+        getBarColor: (bin) => {
+          const t = bin.center / cMax;
+          const lum = Math.round(75 + t * 155);
+          return `rgb(${Math.round(lum * 0.45)}, ${Math.round(lum * 0.82)}, ${lum})`;
+        }
+      });
+      updatePeakBadge('hist2Peak', hChroma.bins, space === 'HSV' ? '%' : '');
+
+      // 3. Neutrals Lightness / Value Histogram
+      const lMax = space === 'OKLCH' ? 1.0 : 100;
+      const lTicks = space === 'OKLCH' ? [0, 0.2, 0.4, 0.6, 0.8, 1.0] : [0, 20, 40, 60, 80, 100];
+      const hNeut = computeShiftedHistogram(lightArr, neutMask, 0, lMax, binCount, phaseFrac, false, showASH);
+      renderHistogramCanvas('hist3Canvas', 'hist3', hNeut, {
+        minVal: 0,
+        maxVal: lMax,
+        ticks: lTicks,
+        formatTick: (v) => space === 'OKLCH' ? `L=${v.toFixed(1)}` : `L=${v}`,
+        unitSuffix: space === 'OKLCH' ? '' : '%',
+        getBarColor: (bin) => {
+          const norm = Math.max(0.12, Math.min(0.96, bin.center / lMax));
+          const gVal = Math.round(norm * 245);
+          return `rgb(${gVal}, ${gVal}, ${gVal})`;
+        }
+      });
+      updatePeakBadge('hist3Peak', hNeut.bins, space === 'OKLCH' ? '' : '%');
+    }
+
+    function updatePeakBadge(elId, bins, unit) {
+      let best = null;
+      for (const b of bins) {
+        if (!best || b.pct > best.pct) best = b;
+      }
+      const el = document.getElementById(elId);
+      if (!best || best.count === 0) {
+        el.textContent = 'Peak: None';
+        return;
+      }
+      const fmt = (v) => (state.space === 'OKLCH' && v <= 1 ? v.toFixed(3) : v.toFixed(1));
+      el.textContent = `Peak: ${fmt(best.center)}${unit} (${best.pct.toFixed(1)}%)`;
+    }
+
+    // =========================================================================
+    // 7. INTERACTIVE CONTROLS, MOUSE & TOUCH HANDLERS
+    // =========================================================================
+    function syncColorSpaceControls() {
+      const space = state.space;
+      document.querySelectorAll('.space-btn').forEach(btn => {
+        const active = btn.dataset.space === space;
+        btn.className = active
+          ? 'space-btn px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-colors bg-zinc-800 text-white shadow-sm'
+          : 'space-btn px-3 py-1.5 rounded-lg text-xs font-mono font-medium transition-colors text-zinc-400 hover:text-zinc-200';
+      });
+
+      const neutralCard = document.getElementById('neutralControlCard');
+      const slider = document.getElementById('neutralCutoffSlider');
+      const valLabel = document.getElementById('neutralCutoffValue');
+
+      if (space === 'RGB') {
+        neutralCard.classList.add('opacity-40', 'pointer-events-none');
+        valLabel.textContent = 'N/A';
+      } else {
+        neutralCard.classList.remove('opacity-40', 'pointer-events-none');
+        if (space === 'CIELAB') {
+          slider.min = 0; slider.max = 40; slider.step = 0.5;
+          slider.value = state.neutralCutoffs.CIELAB;
+          valLabel.textContent = Number(slider.value).toFixed(1);
+        } else if (space === 'OKLCH') {
+          slider.min = 0; slider.max = 0.15; slider.step = 0.002;
+          slider.value = state.neutralCutoffs.OKLCH;
+          valLabel.textContent = Number(slider.value).toFixed(3);
+        } else if (space === 'HSV') {
+          slider.min = 0; slider.max = 40; slider.step = 0.5;
+          slider.value = state.neutralCutoffs.HSV;
+          valLabel.textContent = `${Number(slider.value).toFixed(0)}%`;
+        }
+      }
+    }
+
+    // Mode buttons
+    document.querySelectorAll('.space-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.space = btn.dataset.space;
+        syncColorSpaceControls();
+        renderAll();
+      });
+    });
+
+    // Bin Count slider
+    const binCountSlider = document.getElementById('binCountSlider');
+    binCountSlider.addEventListener('input', () => {
+      state.binCount = parseInt(binCountSlider.value, 10);
+      document.getElementById('binCountValue').textContent = state.binCount;
+      renderAll();
+    });
+
+    // Bin Phase Shift slider
+    const phaseShiftSlider = document.getElementById('phaseShiftSlider');
+    phaseShiftSlider.addEventListener('input', () => {
+      state.phaseShiftPct = parseInt(phaseShiftSlider.value, 10);
+      document.getElementById('phaseShiftValue').textContent = `${state.phaseShiftPct}%`;
+      renderAll();
+    });
+
+    // Neutral Cutoff slider
+    const neutralCutoffSlider = document.getElementById('neutralCutoffSlider');
+    neutralCutoffSlider.addEventListener('input', () => {
+      const val = parseFloat(neutralCutoffSlider.value);
+      state.neutralCutoffs[state.space] = val;
+      if (state.space === 'CIELAB') document.getElementById('neutralCutoffValue').textContent = val.toFixed(1);
+      else if (state.space === 'OKLCH') document.getElementById('neutralCutoffValue').textContent = val.toFixed(3);
+      else if (state.space === 'HSV') document.getElementById('neutralCutoffValue').textContent = `${val.toFixed(0)}%`;
+      renderAll();
+    });
+
+    // ASH Overlay Toggle
+    const ashToggleBtn = document.getElementById('ashToggleBtn');
+    const ashToggleKnob = document.getElementById('ashToggleKnob');
+    ashToggleBtn.addEventListener('click', () => {
+      state.showASH = !state.showASH;
+      ashToggleBtn.setAttribute('aria-checked', String(state.showASH));
+      if (state.showASH) {
+        ashToggleBtn.classList.replace('bg-zinc-700', 'bg-sky-500');
+        ashToggleKnob.classList.replace('translate-x-0', 'translate-x-5');
+      } else {
+        ashToggleBtn.classList.replace('bg-sky-500', 'bg-zinc-700');
+        ashToggleKnob.classList.replace('translate-x-5', 'translate-x-0');
+      }
+      renderAll();
+    });
+
+    // File Upload & Drag-and-Drop
+    const fileInput = document.getElementById('fileInput');
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleImageFile(e.target.files[0]);
+      }
+    });
+
+    document.getElementById('dropZone').addEventListener('click', () => fileInput.click());
+    document.getElementById('resetSampleBtn').addEventListener('click', generateCalibrationImage);
+
+    const dragOverlay = document.getElementById('dragOverlay');
+    let dragCounter = 0;
+
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragCounter++;
+      dragOverlay.classList.remove('hidden');
+    });
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragCounter--;
+      if (dragCounter <= 0) {
+        dragCounter = 0;
+        dragOverlay.classList.add('hidden');
+      }
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragCounter = 0;
+      dragOverlay.classList.add('hidden');
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+        handleImageFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    // =========================================================================
+    // 8. 3D POINT CLOUD CAMERA INTERACTION & ANIMATION LOOP
+    // =========================================================================
+    const cloudCanvas = document.getElementById('cloudCanvas');
+    let isDragging3D = false;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    cloudCanvas.addEventListener('mousedown', (e) => {
+      isDragging3D = true;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging3D) return;
+      const dx = e.clientX - lastPointerX;
+      const dy = e.clientY - lastPointerY;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+      state.camYaw += dx * 0.008;
+      state.camPitch = Math.max(-1.45, Math.min(1.45, state.camPitch - dy * 0.008));
+      if (!state.spin3D) render3DCloudCanvas();
+    });
+
+    window.addEventListener('mouseup', () => {
+      isDragging3D = false;
+    });
+
+    // Touch support for 3D Point Cloud
+    cloudCanvas.addEventListener('touchstart', (e) => {
+      if (e.touches.length === 1) {
+        isDragging3D = true;
+        lastPointerX = e.touches[0].clientX;
+        lastPointerY = e.touches[0].clientY;
+      }
+    }, { passive: true });
+
+    cloudCanvas.addEventListener('touchmove', (e) => {
+      if (!isDragging3D || e.touches.length !== 1) return;
+      const dx = e.touches[0].clientX - lastPointerX;
+      const dy = e.touches[0].clientY - lastPointerY;
+      lastPointerX = e.touches[0].clientX;
+      lastPointerY = e.touches[0].clientY;
+      state.camYaw += dx * 0.008;
+      state.camPitch = Math.max(-1.45, Math.min(1.45, state.camPitch - dy * 0.008));
+      if (!state.spin3D) render3DCloudCanvas();
+    }, { passive: true });
+
+    cloudCanvas.addEventListener('touchend', () => {
+      isDragging3D = false;
+    });
+
+    cloudCanvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const factor = e.deltaY > 0 ? 0.92 : 1.08;
+      state.camZoom = Math.max(0.45, Math.min(2.6, state.camZoom * factor));
+      if (!state.spin3D) render3DCloudCanvas();
+    }, { passive: false });
+
+    const spinToggleBtn = document.getElementById('spinToggleBtn');
+    spinToggleBtn.addEventListener('click', () => {
+      state.spin3D = !state.spin3D;
+      spinToggleBtn.textContent = state.spin3D ? 'Spin: On' : 'Spin: Off';
+      spinToggleBtn.className = state.spin3D
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-mono bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 transition-colors'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-mono bg-[#111113] text-zinc-400 border border-[#27272a] hover:text-zinc-200 transition-colors';
+    });
+
+    document.getElementById('resetCamBtn').addEventListener('click', () => {
+      state.camYaw = 0.65;
+      state.camPitch = 0.42;
+      state.camZoom = 1.0;
+      render3DCloudCanvas();
+    });
+
+    // =========================================================================
+    // 9. HISTOGRAM HOVER TOOLTIPS
+    // =========================================================================
+    const tooltipEl = document.getElementById('histTooltip');
+    const ttHeader = document.getElementById('ttHeader');
+    const ttCount = document.getElementById('ttCount');
+    const ttPct = document.getElementById('ttPct');
+
+    function attachHistogramTooltip(canvasId, hitKey) {
+      const canvas = document.getElementById(canvasId);
+      canvas.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const boxes = state.histHitBoxes[hitKey] || [];
+
+        let found = null;
+        for (const box of boxes) {
+          if (mx >= box.x && mx <= box.x + box.w && my >= box.y && my <= box.y + box.h) {
+            found = box;
+            break;
+          }
+        }
+
+        if (!found) {
+          tooltipEl.classList.add('hidden');
+          return;
+        }
+
+        const { bin, unitSuffix } = found;
+        const decimals = (state.space === 'OKLCH' && bin.end <= 1.0) ? 3 : 1;
+        const sStr = bin.start.toFixed(decimals);
+        const eStr = bin.end.toFixed(decimals);
+        const imgPct = state.sampleCount > 0 ? ((bin.count / state.sampleCount) * 100).toFixed(2) : '0.00';
+
+        ttHeader.textContent = `[${sStr}${unitSuffix}, ${eStr}${unitSuffix})`;
+        ttCount.textContent = `Pixels: ${bin.count.toLocaleString()} (${imgPct}% of image)`;
+        ttPct.textContent = `Histogram Share: ${bin.pct.toFixed(2)}%`;
+
+        tooltipEl.classList.remove('hidden');
+        const offsetX = e.clientX + 14 + 210 > window.innerWidth ? -215 : 14;
+        const offsetY = e.clientY + 14 + 80 > window.innerHeight ? -80 : 14;
+        tooltipEl.style.left = `${e.clientX + offsetX}px`;
+        tooltipEl.style.top = `${e.clientY + offsetY}px`;
+      });
+
+      canvas.addEventListener('mouseleave', () => {
+        tooltipEl.classList.add('hidden');
+      });
+    }
+
+    attachHistogramTooltip('hist1Canvas', 'hist1');
+    attachHistogramTooltip('hist2Canvas', 'hist2');
+    attachHistogramTooltip('hist3Canvas', 'hist3');
+
+    // =========================================================================
+    // 10. ANIMATION LOOP & WINDOW RESIZE
+    // =========================================================================
+    function animateLoop() {
+      if (state.spin3D && !isDragging3D && state.sampleCount > 0) {
+        state.camYaw += 0.0045;
+        render3DCloudCanvas();
+      }
+      requestAnimationFrame(animateLoop);
+    }
+
+    window.addEventListener('resize', () => {
+      renderAll();
+    });
+
+    window.onload = function () {
+      syncColorSpaceControls();
+      generateCalibrationImage();
+      animateLoop();
+    };
+  </script>
+</body>
+</html>

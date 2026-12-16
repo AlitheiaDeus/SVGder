@@ -10,6 +10,7 @@ import cv2
 
 from svgder.engines.blobs import BlobOptions, vectorize_blobs
 from svgder.engines.canny import CannyOptions, vectorize_canny
+from svgder.engines.celmite import CelmiteOptions, vectorize_celmite
 from svgder.engines.floodfill import FloodFillOptions, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
@@ -52,6 +53,10 @@ def convert_file(
     tesselisk_residual_passes: int = 1,
     tesselisk_residual_de: float = 8.5,
     tesselisk_cutout: bool = False,
+    celmite_l_weight: float = 0.55,
+    celmite_merge_de: float = 4.5,
+    celmite_track: str = "bbox",
+    celmite_infect_px: int = 2,
     unlimited_max_tokens: int = 8192,
 ) -> dict:
     img = cv2.imread(str(input_path), cv2.IMREAD_COLOR)
@@ -131,6 +136,18 @@ def convert_file(
                 cutout=tesselisk_cutout,
             ),
         )
+    elif mode == "celmite":
+        svg, stats = vectorize_celmite(
+            img,
+            CelmiteOptions(
+                l_weight=celmite_l_weight,
+                narrow_merge_de=celmite_merge_de,
+                track=celmite_track,  # type: ignore[arg-type]
+                infect_px=celmite_infect_px,
+                tolerance=tolerance,
+                background=background,  # type: ignore[arg-type]
+            ),
+        )
     elif mode == "unlimited_svg":
         svg, stats = vectorize_unlimited_svg(
             img,
@@ -160,7 +177,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "-m",
         "--mode",
-        choices=["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "tesselisk", "unlimited_svg", "all"],
+        choices=["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "tesselisk", "celmite", "unlimited_svg", "all"],
         default="gremlin",
         help="Vectorization engine (default: gremlin).",
     )
@@ -190,6 +207,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tesselisk-residual-passes", type=int, default=1, help="Closed-loop residual refinement passes (default: 1).")
     parser.add_argument("--tesselisk-residual-de", type=float, default=8.5, help="Residual Delta-E threshold in tesselisk mode (default: 8.5).")
     parser.add_argument("--tesselisk-cutout", action="store_true", help="Emit disjoint cutout mosaic in tesselisk mode.")
+    parser.add_argument("--celmite-l-weight", type=float, default=0.55, help="Luminance squish factor in celmite Step 12 (default: 0.55).")
+    parser.add_argument("--celmite-merge-de", type=float, default=4.5, help="Narrow merge Delta-E in celmite mode (default: 4.5).")
+    parser.add_argument("--celmite-track", choices=["bbox", "volume"], default="bbox", help="Layer ordering metric in celmite mode (default: bbox).")
+    parser.add_argument("--celmite-infect-px", type=int, default=2, help="Neighbor-constrained seam infection depth in celmite mode (default: 2).")
     parser.add_argument("--max-new-tokens", type=int, default=8192, help="Max generated tokens in unlimited_svg mode (default: 8192).")
     parser.add_argument("--serve", action="store_true", help="Launch the interactive SVGder Studio web UI.")
     parser.add_argument("--port", type=int, default=8765, help="Port for --serve (default: 8765).")
@@ -222,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     inp = Path(args.input)
     if args.mode == "all":
         stem = inp.with_suffix("")
-        for m in ("gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "tesselisk"):
+        for m in ("gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "tesselisk", "celmite"):
             out = Path(f"{stem}_{m}.svg")
             stats = convert_file(
                 inp,
@@ -254,6 +275,10 @@ def main(argv: list[str] | None = None) -> int:
                 tesselisk_residual_passes=args.tesselisk_residual_passes,
                 tesselisk_residual_de=args.tesselisk_residual_de,
                 tesselisk_cutout=args.tesselisk_cutout,
+                celmite_l_weight=args.celmite_l_weight,
+                celmite_merge_de=args.celmite_merge_de,
+                celmite_track=args.celmite_track,
+                celmite_infect_px=args.celmite_infect_px,
             )
             print(f"[{m}] -> {out} | {stats}")
         return 0
@@ -289,6 +314,10 @@ def main(argv: list[str] | None = None) -> int:
         tesselisk_residual_passes=args.tesselisk_residual_passes,
         tesselisk_residual_de=args.tesselisk_residual_de,
         tesselisk_cutout=args.tesselisk_cutout,
+        celmite_l_weight=args.celmite_l_weight,
+        celmite_merge_de=args.celmite_merge_de,
+        celmite_track=args.celmite_track,
+        celmite_infect_px=args.celmite_infect_px,
         unlimited_max_tokens=args.max_new_tokens,
     )
     print(f"[{args.mode}] -> {out} | {stats}")

@@ -1,6 +1,6 @@
 # SVGder
 
-> **Raster-to-SVG Lab** — seven built-in CPU vectorization engines (plus optional `Unlimited SVG` VLM) in one CLI & interactive Studio: **Gremlin** (Bezier tracer), **Canny** (multi-channel edge strokes), **Gaussian Blobs** (splat optimizer), **Low-Poly** (Delaunay mesh), **Floodfill** (edge-barrier regions), **String Art** (3× virtual pin-ring chords), and **Tesselisk** (amodal painter's-order + crack-edge residual QA).
+> **Raster-to-SVG Lab** — eight built-in CPU vectorization engines (plus optional `Unlimited SVG` VLM) in one CLI & interactive Studio: **Gremlin** (Bezier tracer), **Canny** (multi-channel edge strokes), **Gaussian Blobs** (splat optimizer), **Low-Poly** (Delaunay mesh), **Floodfill** (edge-barrier regions), **String Art** (3× virtual pin-ring chords), **Tesselisk** (amodal painter's-order + crack-edge residual QA), and **Celmite** (consensus grouping + acyclic BBox layering + constrained seam infection).
 
 ---
 
@@ -8,10 +8,10 @@
 
 Converted from the `1024×1024` raster [Ramapillar.jpeg](Ramapillar.jpeg):
 
-| Original Raster | **Gremlin** (Flagship) | **Canny** (`colored`) | **Gaussian Blobs** (Soft) | **String Art** (`3.0×` Ring) | **Tesselisk** (Amodal) |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="Ramapillar.jpeg" width="160" alt="Ramapillar Original"/> | <img src="Ramapillar_gremlin.svg" width="160" alt="Ramapillar Gremlin SVG"/> | <img src="Ramapillar_canny.svg" width="160" alt="Ramapillar Canny SVG"/> | <img src="Ramapillar_blobs.svg" width="160" alt="Ramapillar Blobs SVG"/> | <img src="Ramapillar_stringart.svg" width="160" alt="Ramapillar String Art SVG"/> | <img src="Ramapillar_tesselisk.svg" width="160" alt="Ramapillar Tesselisk SVG"/> |
-| `1024×1024` JPEG (`169.5 KB`) | **18 colors · 298 paths** (`160.8 KB`) | **119 Bezier strokes** (`69.7 KB`) | **218 Gaussian splats** (`85.7 KB`) | **1,200 color chords** (`84.6 KB`) | **55 colors · 213 paths** (`120.3 KB`) |
+| Original Raster | **Gremlin** (Flagship) | **Canny** (`colored`) | **Gaussian Blobs** (Soft) | **String Art** (`3.0×` Ring) | **Tesselisk** (Amodal) | **Celmite** (BBox + Infection) |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| <img src="Ramapillar.jpeg" width="140" alt="Ramapillar Original"/> | <img src="Ramapillar_gremlin.svg" width="140" alt="Ramapillar Gremlin SVG"/> | <img src="Ramapillar_canny.svg" width="140" alt="Ramapillar Canny SVG"/> | <img src="Ramapillar_blobs.svg" width="140" alt="Ramapillar Blobs SVG"/> | <img src="Ramapillar_stringart.svg" width="140" alt="Ramapillar String Art SVG"/> | <img src="Ramapillar_tesselisk.svg" width="140" alt="Ramapillar Tesselisk SVG"/> | <img src="Ramapillar_celmite.svg" width="140" alt="Ramapillar Celmite SVG"/> |
+| `1024×1024` JPEG (`169.5 KB`) | **18 colors · 298 paths** (`160.8 KB`) | **119 Bezier strokes** (`69.7 KB`) | **218 Gaussian splats** (`85.7 KB`) | **1,200 color chords** (`84.6 KB`) | **55 colors · 213 paths** (`120.3 KB`) | **688 colors · 1,017 paths** (`401.7 KB`) |
 
 ---
 
@@ -53,6 +53,12 @@ Zero-extra 5-stage amodal painter's-order vectorizer (see [docs/tesselisk/tessel
 - **Scale-aware conditioning & zero-shift hierarchy**: 3×3 median + Guided Rolling Guidance Filter + watershed basin merging by CIEDE2000.
 - **Law–Kang depth ordering & amodal bridging**: Orders layers via convex-hull occlusion graphs, bridges split base shapes strictly inside upper occluder domains clamped to the foreground silhouette, and samples unwashed colors from the Euclidean distance-transform core.
 - **Crack-edge contours & closed-loop residual QA**: Traces exact inter-pixel crack edges (zero 0.5 px shrinkage), renders a 3× sRGB buffer to extract missed thin highlights while rejecting anti-aliasing edge halos, and supports `--tesselisk-cutout` for disjoint fabrication exports.
+
+### 8. Celmite (`--mode celmite`)
+Three-phase consensus-grouped, pothole-sealed layered vectorizer (see [research/celmite_lab/README.md](research/celmite_lab/README.md)):
+- **12-step consensus grouping**: Separates shallow gradient bands via local `R=3` neighborhood agreement, rescues broken lines, demotes linear-RGB AA border sleeves & single-parent JPEG crusts, and snaps outliers best-first with L-squished narrow merging (`l_weight=0.55`) and low-chroma dark-ink unification.
+- **Acyclic BBox/Volume topological layering**: Orders tiles (`larger = lower`, prioritizing `is_thin` lines above bulky panels) via Kahn topological sort with zero same-layer touching seams and zero Penrose-stairs cycles.
+- **Constrained Infection & cubic Beziers**: Recursively fills nested enclosed child holes solid on ancestor layers and grows lower tiles `2 px` strictly into adjacent higher tiles (clamped to `1 px` under thin outlines) before fitting sub-pixel cubic Beziers.
 
 ---
 
@@ -100,8 +106,11 @@ cargo build --release --manifest-path native/curves-rs/Cargo.toml
 # Flagship Gremlin conversion
 python -m svgder Ramapillar.jpeg -o Ramapillar.svg --mode gremlin
 
-# Generate all seven built-in engines at once
+# Generate all eight built-in engines at once
 python -m svgder Ramapillar.jpeg --mode all
+
+# Celmite consensus-grouped & infection-sealed layer vectorization
+python -m svgder Ramapillar.jpeg -o Ramapillar_celmite.svg --mode celmite
 
 # Tesselisk amodal painter's-order vectorization (or --tesselisk-cutout for disjoint mosaic)
 python -m svgder Ramapillar.jpeg -o Ramapillar_tesselisk.svg --mode tesselisk

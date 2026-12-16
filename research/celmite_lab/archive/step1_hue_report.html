@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Step 1B Hue-First Lab — cel-shading_13.jpg</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; background:#111318; color:#e6e9ef; margin:24px; }
+  h1, h2 { margin: 0 0 12px; font-weight: 600; }
+  .stats { display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:20px; }
+  .card { background:#1a1d24; border:1px solid #2b303c; border-radius:8px; padding:12px 14px; }
+  .card .k { font-size:12px; color:#9aa3b2; }
+  .card .v { font-size:22px; font-weight:700; margin-top:4px; }
+  .panels { display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; margin-bottom:24px; }
+  .panel { background:#1a1d24; border:1px solid #2b303c; border-radius:8px; padding:10px; }
+  .panel img { width:100%; height:auto; display:block; border-radius:4px; }
+  .panel .cap { font-size:13px; color:#b5bdcb; margin-top:8px; }
+  .swatches { display:grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap:8px; margin-bottom:24px; }
+  .swatch { display:flex; align-items:center; gap:10px; background:#1a1d24; border:1px solid #2b303c; border-radius:6px; padding:8px; }
+  .chip { width:28px; height:28px; border-radius:4px; border:1px solid rgba(255,255,255,0.2); flex-shrink:0; }
+  .meta { display:flex; flex-direction:column; font-size:12px; }
+  .meta span { color:#9aa3b2; }
+</style>
+</head>
+<body>
+  <h1>Step 1B: Hue-First Palette — cel-shading_13.jpg</h1>
+  <div class="stats">
+    <div class="card"><div class="k">Core Hue Families</div><div class="v">8 (+ Neutral)</div></div>
+    <div class="card"><div class="k">Total Tone Colors</div><div class="v">22</div></div>
+    <div class="card"><div class="k">Coverage (&Delta;E &le; 10)</div><div class="v">70.03%</div></div>
+    <div class="card"><div class="k">Coverage (&Delta;E &le; 12)</div><div class="v">82.96%</div></div>
+    <div class="card"><div class="k">Mean &Delta;E</div><div class="v">7.87</div></div>
+    <div class="card"><div class="k">95th Pct &Delta;E</div><div class="v">19.24</div></div>
+  </div>
+  <div class="panels">
+    <div class="panel"><img src="hue_panel_orig.png"><div class="cap">Original (1024x1024)</div></div>
+    <div class="panel"><img src="hue_panel_pure.png"><div class="cap">Pure Hue-Only (8 hues + neutral)</div></div>
+    <div class="panel"><img src="hue_panel_tones.png"><div class="cap">Hue + Tone Split (22 colors)</div></div>
+  </div>
+  <h2>Discovered Hue Families (8 + Neutral)</h2>
+  <div class="swatches"><div class="swatch"><div class="chip" style="background:#127cb1"></div><div class="meta"><b>Hue 1: 257° (#127cb1)</b><span>8.8% of image</span></div></div><div class="swatch"><div class="chip" style="background:#eca86d"></div><div class="meta"><b>Hue 2: 65° (#eca86d)</b><span>2.7% of image</span></div></div><div class="swatch"><div class="chip" style="background:#c5374b"></div><div class="meta"><b>Hue 3: 22° (#c5374b)</b><span>23.0% of image</span></div></div><div class="swatch"><div class="chip" style="background:#f7e078"></div><div class="meta"><b>Hue 4: 95° (#f7e078)</b><span>4.2% of image</span></div></div><div class="swatch"><div class="chip" style="background:#192c69"></div><div class="meta"><b>Hue 5: 293° (#192c69)</b><span>24.0% of image</span></div></div><div class="swatch"><div class="chip" style="background:#492a73"></div><div class="meta"><b>Hue 6: 310° (#492a73)</b><span>5.8% of image</span></div></div><div class="swatch"><div class="chip" style="background:#245d9b"></div><div class="meta"><b>Hue 7: 275° (#245d9b)</b><span>16.0% of image</span></div></div><div class="swatch"><div class="chip" style="background:#43d2dc"></div><div class="meta"><b>Hue 8: 203° (#43d2dc)</b><span>4.7% of image</span></div></div><div class="swatch"><div class="chip" style="background:#555"></div><div class="meta"><b>Neutrals (C &lt; 12)</b><span>10.8% of image</span></div></div></div>
+  <h2>Final Hue + Tone Palette (22 colors)</h2>
+  <div class="swatches"><div class="swatch"><div class="chip" style="background:#f5374f"></div><div class="meta"><b>#f5374f</b><span>Hue 3 (22°) · 10.95%</span></div></div><div class="swatch"><div class="chip" style="background:#00010b"></div><div class="meta"><b>#00010b</b><span>Neutral · 9.63%</span></div></div><div class="swatch"><div class="chip" style="background:#004c90"></div><div class="meta"><b>#004c90</b><span>Hue 7 (275°) · 9.60%</span></div></div><div class="swatch"><div class="chip" style="background:#1f367b"></div><div class="meta"><b>#1f367b</b><span>Hue 5 (293°) · 8.63%</span></div></div><div class="swatch"><div class="chip" style="background:#081139"></div><div class="meta"><b>#081139</b><span>Hue 5 (293°) · 8.44%</span></div></div><div class="swatch"><div class="chip" style="background:#0182bd"></div><div class="meta"><b>#0182bd</b><span>Hue 1 (257°) · 8.15%</span></div></div><div class="swatch"><div class="chip" style="background:#d34f60"></div><div class="meta"><b>#d34f60</b><span>Hue 3 (22°) · 5.65%</span></div></div><div class="swatch"><div class="chip" style="background:#5972a8"></div><div class="meta"><b>#5972a8</b><span>Hue 7 (275°) · 5.35%</span></div></div><div class="swatch"><div class="chip" style="background:#741738"></div><div class="meta"><b>#741738</b><span>Hue 3 (22°) · 5.03%</span></div></div><div class="swatch"><div class="chip" style="background:#0078c9"></div><div class="meta"><b>#0078c9</b><span>Hue 7 (275°) · 4.91%</span></div></div><div class="swatch"><div class="chip" style="background:#fbe377"></div><div class="meta"><b>#fbe377</b><span>Hue 4 (95°) · 3.99%</span></div></div><div class="swatch"><div class="chip" style="background:#c8e4e0"></div><div class="meta"><b>#c8e4e0</b><span>Neutral · 3.81%</span></div></div><div class="swatch"><div class="chip" style="background:#0e136e"></div><div class="meta"><b>#0e136e</b><span>Hue 6 (310°) · 3.50%</span></div></div><div class="swatch"><div class="chip" style="background:#00e2ea"></div><div class="meta"><b>#00e2ea</b><span>Hue 8 (203°) · 2.68%</span></div></div><div class="swatch"><div class="chip" style="background:#89529c"></div><div class="meta"><b>#89529c</b><span>Hue 6 (310°) · 1.72%</span></div></div><div class="swatch"><div class="chip" style="background:#fbc6ab"></div><div class="meta"><b>#fbc6ab</b><span>Hue 2 (65°) · 1.54%</span></div></div><div class="swatch"><div class="chip" style="background:#42cde1"></div><div class="meta"><b>#42cde1</b><span>Hue 8 (203°) · 1.50%</span></div></div><div class="swatch"><div class="chip" style="background:#3f215a"></div><div class="meta"><b>#3f215a</b><span>Hue 6 (310°) · 1.41%</span></div></div><div class="swatch"><div class="chip" style="background:#0045b5"></div><div class="meta"><b>#0045b5</b><span>Hue 5 (293°) · 1.09%</span></div></div><div class="swatch"><div class="chip" style="background:#f8aa48"></div><div class="meta"><b>#f8aa48</b><span>Hue 2 (65°) · 1.06%</span></div></div><div class="swatch"><div class="chip" style="background:#c26941"></div><div class="meta"><b>#c26941</b><span>Hue 2 (65°) · 0.86%</span></div></div><div class="swatch"><div class="chip" style="background:#c4e7df"></div><div class="meta"><b>#c4e7df</b><span>Hue 8 (203°) · 0.50%</span></div></div></div>
+</body>
+</html>

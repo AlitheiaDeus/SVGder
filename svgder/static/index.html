@@ -524,6 +524,7 @@
       <button class="tab" data-mode="floodfill">Floodfill</button>
       <button class="tab" data-mode="stringart">String Art</button>
       <button class="tab" data-mode="tesselisk">Tesselisk</button>
+      <button class="tab" data-mode="celmite">Celmite</button>
       <button class="tab" data-mode="unlimited_svg">Unlimited SVG</button>
     </div>
 
@@ -629,6 +630,21 @@
         </select>
       </label>
       <label><input type="checkbox" id="tesseliskCutout" /> Cutout (disjoint fabrication)</label>
+    </div>
+
+    <div class="control-group hidden" id="celmiteControls">
+      <label>L-Squish Weight <span id="celmiteLWeightVal">0.55</span></label>
+      <input type="range" id="celmiteLWeight" min="0.25" max="1.0" step="0.05" value="0.55" />
+      <label>Narrow Merge ΔE <span id="celmiteMergeVal">4.5</span></label>
+      <input type="range" id="celmiteMergeDe" min="2.0" max="10.0" step="0.5" value="4.5" />
+      <label>Seam Infection <span id="celmiteInfectVal">2</span>px</label>
+      <input type="range" id="celmiteInfectPx" min="0" max="4" step="1" value="2" />
+      <label>Layer Ordering Track
+        <select id="celmiteTrack">
+          <option value="bbox" selected>BBox (Space-Aware)</option>
+          <option value="volume">Volume (Area)</option>
+        </select>
+      </label>
     </div>
 
     <div class="control-group hidden" id="unlimitedSvgControls">
@@ -1116,6 +1132,7 @@
       $("floodSearchControls").classList.toggle("hidden", currentMode !== "floodfill");
       $("stringArtControls").classList.toggle("hidden", currentMode !== "stringart");
       $("tesseliskControls").classList.toggle("hidden", currentMode !== "tesselisk");
+      $("celmiteControls").classList.toggle("hidden", currentMode !== "celmite");
       $("unlimitedSvgControls").classList.toggle("hidden", currentMode !== "unlimited_svg");
       $("autoTuneBtn").classList.toggle("hidden", currentMode === "unlimited_svg");
       $("streamToggleBtn").classList.toggle("hidden", currentMode !== "unlimited_svg");
@@ -1244,6 +1261,9 @@
     $("tesseliskResidualPasses").addEventListener("input", (e) => ($("tesseliskResPassVal").textContent = e.target.value));
     $("tesseliskResidualDe").addEventListener("input", (e) => ($("tesseliskResDeVal").textContent = parseFloat(e.target.value).toFixed(1)));
     $("tesseliskTolerance").addEventListener("input", (e) => ($("tesseliskTolVal").textContent = e.target.value));
+    $("celmiteLWeight").addEventListener("input", (e) => ($("celmiteLWeightVal").textContent = parseFloat(e.target.value).toFixed(2)));
+    $("celmiteMergeDe").addEventListener("input", (e) => ($("celmiteMergeVal").textContent = parseFloat(e.target.value).toFixed(1)));
+    $("celmiteInfectPx").addEventListener("input", (e) => ($("celmiteInfectVal").textContent = e.target.value));
     $("maxNewTokens").addEventListener("input", (e) => ($("maxNewTokensVal").textContent = e.target.value));
 
     const dz = $("dropzone");
@@ -1678,6 +1698,7 @@
       floodfill: { flood_color_tol: 10, flood_edge_sens: 22 },
       stringart: { string_lines: 2400 },
       tesselisk: { tesselisk_merge_de: 3.0, tesselisk_rgf_sigma: 0.6, tesselisk_bridge_radius: 4, tesselisk_residual_passes: 1, tesselisk_residual_de: 8.0 },
+      celmite: { celmite_l_weight: 0.50, celmite_merge_de: 4.0, celmite_track: "bbox", celmite_infect_px: 2 },
     };
 
     $("benchmarkBtn").addEventListener("click", async () => {
@@ -1686,7 +1707,7 @@
       const tuneBtn = $("autoTuneBtn");
       const prevText = benchBtn.textContent;
       const preset = $("benchPreset").value;
-      const modes = ["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "tesselisk"];
+      const modes = ["gremlin", "canny", "blobs", "lowpoly", "floodfill", "stringart", "tesselisk", "celmite"];
 
       benchBtn.disabled = true;
       convBtn.disabled = true;
@@ -1753,6 +1774,10 @@
       fd.append("tesselisk_residual_passes", $("tesseliskResidualPasses").value);
       fd.append("tesselisk_residual_de", $("tesseliskResidualDe").value);
       fd.append("tesselisk_cutout", $("tesseliskCutout").checked ? "true" : "false");
+      fd.append("celmite_l_weight", $("celmiteLWeight").value);
+      fd.append("celmite_merge_de", $("celmiteMergeDe").value);
+      fd.append("celmite_track", $("celmiteTrack").value);
+      fd.append("celmite_infect_px", $("celmiteInfectPx").value);
       return fd;
     }
 
@@ -1793,6 +1818,7 @@
       "floodColorTol", "floodEdgeSens", "floodMinArea",
       "stringLines", "stringPins", "stringRingScale", "stringColor", "stringCrop", "stringOpacity",
       "tesseliskMergeDe", "tesseliskRgfSigma", "tesseliskBridgeRadius", "tesseliskTolerance", "tesseliskBackground", "tesseliskCutout",
+      "celmiteLWeight", "celmiteMergeDe", "celmiteTrack", "celmiteInfectPx",
     ].forEach((id) => {
       const el = $(id);
       if (el) el.addEventListener(el.type === "range" ? "input" : "change", schedulePreview);
@@ -2027,7 +2053,7 @@
 
     // ---- Dedicated Pre-Segment & Layer Studio (CV / MobileSAM / SAM 3) ----
     const LAYER_COLORS = ["#ff6fb5", "#8be9fd", "#50fa7b", "#ffb86c", "#bd93f9", "#f1fa8c"];
-    const MASK_AWARE_MODES = new Set(["gremlin", "floodfill", "tesselisk"]);
+    const MASK_AWARE_MODES = new Set(["gremlin", "floodfill", "tesselisk", "celmite"]);
     let segModalOpen = false;
     let segBackend = "cv";
     let segPreviewMode = "overlay"; // overlay | blank | cropped | split

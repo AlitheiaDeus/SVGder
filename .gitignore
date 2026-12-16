@@ -36,3 +36,8 @@ models/
 
 # --- Local Test Image Library ---
 test_library/
+
+# --- Research Labs (Generated Outputs & Duplicate Test Media) ---
+research/*/outputs/
+research/*/*.jpg
+research/*/*.jpeg

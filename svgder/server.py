@@ -18,6 +18,7 @@ import uvicorn
 
 from svgder.engines.blobs import BlobOptions, vectorize_blobs
 from svgder.engines.canny import CannyOptions, vectorize_canny
+from svgder.engines.celmite import CelmiteOptions, preview_celmite, vectorize_celmite
 from svgder.engines.floodfill import FloodFillOptions, preview_floodfill, vectorize_floodfill
 from svgder.engines.gremlin import GremlinOptions, preview_gremlin, vectorize_gremlin
 from svgder.engines.lowpoly import LowPolyOptions, vectorize_lowpoly
@@ -119,7 +120,7 @@ def _prepare_work_image(
         if decoded.shape != (h, w):
             decoded = cv2.resize(decoded, (w, h), interpolation=cv2.INTER_NEAREST)
         fg_mask_bool = decoded > 0
-        if mode not in ("gremlin", "floodfill", "tesselisk"):
+        if mode not in ("gremlin", "floodfill", "tesselisk", "celmite"):
             work_img = np.full_like(img, 255)
             work_img[fg_mask_bool] = img[fg_mask_bool]
     return img, work_img, fg_mask_bool
@@ -158,6 +159,10 @@ async def api_vectorize(
     tesselisk_residual_passes: int = Form(default=1),
     tesselisk_residual_de: float = Form(default=8.5),
     tesselisk_cutout: bool = Form(default=False),
+    celmite_l_weight: float = Form(default=0.55),
+    celmite_merge_de: float = Form(default=4.5),
+    celmite_track: str = Form(default="bbox"),
+    celmite_infect_px: int = Form(default=2),
     max_new_tokens: int = Form(default=8192),
     mask_png_b64: str = Form(default=""),
 ) -> JSONResponse:
@@ -240,6 +245,19 @@ async def api_vectorize(
                 background="transparent" if fg_mask_bool is not None else background,  # type: ignore[arg-type]
                 ink_on_top=ink_on_top,
                 cutout=tesselisk_cutout,
+            ),
+            fg_mask=fg_mask_bool,
+        )
+    elif mode == "celmite":
+        svg, stats = vectorize_celmite(
+            img,
+            CelmiteOptions(
+                l_weight=max(0.2, min(1.5, celmite_l_weight)),
+                narrow_merge_de=max(1.5, min(12.0, celmite_merge_de)),
+                track=celmite_track if celmite_track in ("bbox", "volume") else "bbox",  # type: ignore[arg-type]
+                infect_px=max(0, min(6, celmite_infect_px)),
+                tolerance=max(0.2, min(5.0, tolerance)),
+                background="transparent" if fg_mask_bool is not None else background,  # type: ignore[arg-type]
             ),
             fg_mask=fg_mask_bool,
         )
@@ -401,6 +419,14 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
         ink_on_top=bool(opts_in.get("ink_on_top", True)),
         cutout=bool(opts_in.get("tesselisk_cutout", False)),
     )
+    celmite_opts = CelmiteOptions(
+        l_weight=max(0.2, min(1.5, float(opts_in.get("celmite_l_weight", 0.55)))),
+        narrow_merge_de=max(1.5, min(12.0, float(opts_in.get("celmite_merge_de", 4.5)))),
+        track=opts_in.get("celmite_track", "bbox") if opts_in.get("celmite_track", "bbox") in ("bbox", "volume") else "bbox",
+        infect_px=max(0, min(6, int(opts_in.get("celmite_infect_px", 2)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        background="transparent",
+    )
 
     combined_svg, combined_stats = vectorize_layers(
         sess.image_bgr,
@@ -409,6 +435,7 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
         gremlin_options=gremlin_opts,
         floodfill_options=flood_opts,
         tesselisk_options=tesselisk_opts,
+        celmite_options=celmite_opts,
         include_remainder=include_remainder,
     )
 
@@ -424,6 +451,7 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
                 gremlin_options=gremlin_opts,
                 floodfill_options=flood_opts,
                 tesselisk_options=tesselisk_opts,
+                celmite_options=celmite_opts,
                 include_remainder=False,
             )
             detail_info = single_stats["layer_details"][0] if single_stats.get("layer_details") else {"id": spec.name, "paths": 0}
@@ -495,6 +523,10 @@ async def api_preview(
     tesselisk_rgf_sigma: float = Form(default=0.75),
     tesselisk_bridge_radius: int = Form(default=4),
     tesselisk_cutout: bool = Form(default=False),
+    celmite_l_weight: float = Form(default=0.55),
+    celmite_merge_de: float = Form(default=4.5),
+    celmite_track: str = Form(default="bbox"),
+    celmite_infect_px: int = Form(default=2),
 ) -> JSONResponse:
     if file is not None:
         raw = await file.read()
@@ -589,6 +621,18 @@ async def api_preview(
                 background=background,  # type: ignore[arg-type]
                 ink_on_top=ink_on_top,
                 cutout=tesselisk_cutout,
+            ),
+        )
+        svg = _wrap_raster_preview_svg(prev_bgr, orig_w, orig_h)
+    elif mode == "celmite":
+        prev_bgr = preview_celmite(
+            small,
+            CelmiteOptions(
+                l_weight=max(0.2, min(1.5, celmite_l_weight)),
+                narrow_merge_de=max(1.5, min(12.0, celmite_merge_de)),
+                track=celmite_track if celmite_track in ("bbox", "volume") else "bbox",  # type: ignore[arg-type]
+                infect_px=max(0, min(6, celmite_infect_px)),
+                background=background,  # type: ignore[arg-type]
             ),
         )
         svg = _wrap_raster_preview_svg(prev_bgr, orig_w, orig_h)
@@ -786,6 +830,13 @@ async def api_autotune(
             "tesselisk_bridge_radius": best_bridge,
             "tesselisk_residual_passes": 1,
             "tesselisk_residual_de": est_res_de,
+        }
+    elif mode == "celmite":
+        params = {
+            "celmite_l_weight": 0.55,
+            "celmite_merge_de": 4.5,
+            "celmite_track": "bbox",
+            "celmite_infect_px": 2,
         }
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported mode: {mode}")
@@ -1130,6 +1181,14 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
         ink_on_top=bool(opts_in.get("ink_on_top", True)),
         cutout=bool(opts_in.get("tesselisk_cutout", False)),
     )
+    celmite_opts = CelmiteOptions(
+        l_weight=max(0.2, min(1.5, float(opts_in.get("celmite_l_weight", 0.55)))),
+        narrow_merge_de=max(1.5, min(12.0, float(opts_in.get("celmite_merge_de", 4.5)))),
+        track=opts_in.get("celmite_track", "bbox") if opts_in.get("celmite_track", "bbox") in ("bbox", "volume") else "bbox",
+        infect_px=max(0, min(6, int(opts_in.get("celmite_infect_px", 2)))),
+        tolerance=max(0.2, min(5.0, float(opts_in.get("tolerance", 0.85)))),
+        background="transparent",
+    )
 
     combined_svg, combined_stats = vectorize_layers(
         sess.image_bgr,
@@ -1138,6 +1197,7 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
         gremlin_options=gremlin_opts,
         floodfill_options=flood_opts,
         tesselisk_options=tesselisk_opts,
+        celmite_options=celmite_opts,
         include_remainder=include_remainder,
     )
 
@@ -1153,6 +1213,7 @@ def api_vectorize_layers_zip(payload: dict = Body(...)) -> Response:
                 gremlin_options=gremlin_opts,
                 floodfill_options=flood_opts,
                 tesselisk_options=tesselisk_opts,
+                celmite_options=celmite_opts,
                 include_remainder=False,
             )
             detail_info = single_stats["layer_details"][0] if single_stats.get("layer_details") else {"id": spec.name, "paths": 0}
